@@ -4,6 +4,11 @@
  */
 
 #include "MailMgr.h"
+#include "Item.h"
+#include "Mail.h"
+#include "ScriptDefines/MailScript.h"
+#include "ScriptDefines/MiscScript.h"
+#include "ScriptMgr.h"
 #include "gtest/gtest.h"
 
 #include <memory>
@@ -29,6 +34,92 @@ struct CommittedDelivery
     DestructionLog& Log;
 };
 using Queue = MailLoginDeliveryQueue<CommittedDelivery>;
+
+template<class TScript>
+class IsolatedScriptRegistry
+{
+public:
+    explicit IsolatedScriptRegistry(uint16 hookCount)
+    {
+        Scripts.swap(ScriptRegistry<TScript>::ScriptPointerList);
+        AfterLoadScripts.swap(ScriptRegistry<TScript>::ALScripts);
+        Hooks.swap(ScriptRegistry<TScript>::EnabledHooks);
+        ScriptRegistry<TScript>::InitEnabledHooksIfNeeded(hookCount);
+    }
+
+    ~IsolatedScriptRegistry()
+    {
+        ScriptRegistry<TScript>::Unload();
+        Scripts.swap(ScriptRegistry<TScript>::ScriptPointerList);
+        AfterLoadScripts.swap(ScriptRegistry<TScript>::ALScripts);
+        Hooks.swap(ScriptRegistry<TScript>::EnabledHooks);
+    }
+
+private:
+    typename ScriptRegistry<TScript>::ScriptMap Scripts;
+    typename ScriptRegistry<TScript>::ScriptVector AfterLoadScripts;
+    typename ScriptRegistry<TScript>::EnabledHooksVector Hooks;
+};
+
+class DeferredVetoMailScript : public MailScript
+{
+public:
+    DeferredVetoMailScript(uint32& calls, bool& sawAllowedMail)
+        : MailScript("DeferredVetoMailScript", {MAILHOOK_ON_BEFORE_MAIL_DRAFT_SEND_MAIL_TO}),
+          Calls(calls), SawAllowedMail(sawAllowedMail) { }
+
+    void OnBeforeMailDraftSendMailTo(MailDraft*, MailReceiver const&, MailSender const&,
+        MailCheckMask&, uint32&, uint32&, bool&, bool& sendMail) override
+    {
+        ++Calls;
+        SawAllowedMail = sendMail;
+        sendMail = false;
+    }
+
+private:
+    uint32& Calls;
+    bool& SawAllowedMail;
+};
+
+class TrackedMailItem : public Item
+{
+public:
+    explicit TrackedMailItem(uint32& destroyed) : Destroyed(destroyed)
+    {
+        Object::_Create(1, 0, HighGuid::Item);
+    }
+    ~TrackedMailItem() override { ++Destroyed; }
+
+private:
+    uint32& Destroyed;
+};
+}
+
+TEST(MailLoginDeliveryQueueTest, DeferredScriptVetoClearsDeliveryAndDeletesOwnedAttachment)
+{
+    IsolatedScriptRegistry<MailScript> mailRegistry(MAILHOOK_END);
+    IsolatedScriptRegistry<MiscScript> objectRegistry(MISCHOOK_END);
+    uint32 hookCalls = 0;
+    bool sawAllowedMail = false;
+    new DeferredVetoMailScript(hookCalls, sawAllowedMail);
+    ASSERT_EQ(ScriptRegistry<MailScript>::ScriptPointerList.size(), 1u);
+    ASSERT_EQ(ScriptRegistry<MailScript>::EnabledHooks[MAILHOOK_ON_BEFORE_MAIL_DRAFT_SEND_MAIL_TO].size(), 1u);
+
+    uint32 destroyed = 0;
+    auto* attachment = new TrackedMailItem(destroyed);
+    MailDraft draft("Deferred veto", "Owned attachment must be released without a database.");
+    draft.AddItem(attachment);
+    auto delivery = std::make_unique<MailDelivery>();
+    draft.SendMailTo(CharacterDatabaseTransaction(nullptr), MailReceiver(42), MailSender(MAIL_NORMAL, 0),
+        MAIL_CHECK_MASK_NONE, 0, 0, false, true, &delivery);
+
+    EXPECT_EQ(hookCalls, 1u);
+    EXPECT_TRUE(sawAllowedMail); // The real registered hook vetoed an initially permitted send.
+    EXPECT_EQ(delivery, nullptr);
+    EXPECT_EQ(destroyed, 1u);
+    // Keep a failing cleanup regression from leaking the test-owned allocation.
+    if (!destroyed)
+        delete attachment;
 }
 
 TEST(MailLoginDeliveryQueueTest, CommitDuringLoginIsHeldUntilSnapshotHasFinished)
