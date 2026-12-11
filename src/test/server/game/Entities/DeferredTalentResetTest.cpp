@@ -11,7 +11,9 @@ class DeferredTalentResetTest : public IntegrationTestFixture { };
 TEST_F(DeferredTalentResetTest, PaidDeferredResetLeavesCharacterUnchanged)
 {
     auto* player = CreateTestPlayer();
-    player->SetMoney(12345);
+    // This fixture does not initialize achievement script hooks. Seed the
+    // balance directly so setup does not invoke unrelated SetMoney hooks.
+    player->SetUInt32Value(PLAYER_FIELD_COINAGE, 12345);
     player->SetAtLoginFlag(AT_LOGIN_RESET_TALENTS);
     EXPECT_FALSE(player->resetTalents(false, true));
     EXPECT_EQ(player->GetMoney(), 12345u);
