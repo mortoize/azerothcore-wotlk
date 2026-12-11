@@ -25,6 +25,81 @@
 #include "ObjectAccessor.h"
 #include "Timer.h"
 #include <map>
+#include <mutex>
+
+namespace
+{
+struct PendingMailLogins
+{
+    std::mutex Mutex;
+    MailLoginDeliveryQueue<MailDelivery> Queue;
+};
+
+PendingMailLogins& PendingLogins()
+{
+    // Query-holder cancellation can outlive the world singleton during shutdown.
+    // Keep this bounded registry alive; the world explicitly clears its payloads.
+    static auto* pending = new PendingMailLogins;
+    return *pending;
+}
+}
+
+std::shared_ptr<MailLoginTicket> MailMgr::BeginLogin(ObjectGuid::LowType receiver)
+{
+    auto& pending = PendingLogins();
+    std::lock_guard lock(pending.Mutex);
+    return pending.Queue.Begin(receiver);
+}
+
+void MailMgr::CompleteLogin(std::shared_ptr<MailLoginTicket> const& ticket)
+{
+    std::vector<std::unique_ptr<MailDelivery>> deliveries;
+    {
+        auto& pending = PendingLogins();
+        std::lock_guard lock(pending.Mutex);
+        deliveries = pending.Queue.Finish(ticket);
+    }
+    for (auto& delivery : deliveries)
+        delivery->Publish();
+}
+
+bool MailMgr::QueueForLoadingPlayer(MailDelivery& delivery)
+{
+    if (!delivery._mail)
+        return false;
+
+    auto& pending = PendingLogins();
+    std::lock_guard lock(pending.Mutex);
+    ObjectGuid::LowType receiver = delivery._mail->receiver;
+    if (!pending.Queue.IsLoading(receiver))
+        return false;
+
+    auto held = std::make_unique<MailDelivery>();
+    held->_mail = std::move(delivery._mail);
+    held->_items.swap(delivery._items);
+    held->_reported = delivery._reported;
+    if (pending.Queue.Enqueue(receiver, std::move(held)))
+        return true;
+
+    // The commit is durable and counted. Reject this stale login rather than
+    // exposing an incomplete mailbox; the next login reads the committed rows.
+    LOG_ERROR("mail", "Committed mail queue exceeded its bound for login {}; retry login", receiver);
+    return false;
+}
+
+void MailMgr::UpdatePendingDeliveries()
+{
+    auto& pending = PendingLogins();
+    std::lock_guard lock(pending.Mutex);
+    pending.Queue.SweepCancelled();
+}
+
+void MailMgr::ClearPendingDeliveries()
+{
+    auto& pending = PendingLogins();
+    std::lock_guard lock(pending.Mutex);
+    pending.Queue.Clear();
+}
 
 MailMgr* MailMgr::instance()
 {

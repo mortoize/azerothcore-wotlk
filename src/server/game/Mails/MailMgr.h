@@ -21,6 +21,133 @@
 #include "Define.h"
 #include "ObjectGuid.h"
 
+#include <atomic>
+#include <memory>
+#include <unordered_map>
+#include <vector>
+
+class MailDelivery;
+
+// Shared by the query holder and its session. Cancellation is safe even if the
+// last holder reference is released by a database worker; only the world cycle
+// destroys queued deliveries. No Player/WorldSession pointer is retained.
+class MailLoginTicket
+{
+public:
+    enum class State : uint8 { Loading, Complete, Cancelled, Overflow };
+    explicit MailLoginTicket(ObjectGuid::LowType receiver) : Receiver(receiver) { }
+    bool IsLoading() const { return _state.load() == State::Loading; }
+    void Cancel()
+    {
+        State expected = State::Loading;
+        _state.compare_exchange_strong(expected, State::Cancelled);
+    }
+    ObjectGuid::LowType const Receiver;
+private:
+    template<class> friend class MailLoginDeliveryQueue;
+    std::atomic<State> _state{State::Loading};
+};
+
+// Ownership/state policy shared by production and deterministic regression tests.
+// All queue operations run on the world thread; Ticket::Cancel alone is atomic.
+template<class Delivery>
+class MailLoginDeliveryQueue
+{
+public:
+    explicit MailLoginDeliveryQueue(std::size_t maxLogins = 256, std::size_t maxDeliveries = 4096,
+        std::size_t maxPerLogin = 256)
+        : _maxLogins(maxLogins), _maxDeliveries(maxDeliveries), _maxPerLogin(maxPerLogin) { }
+
+    std::shared_ptr<MailLoginTicket> Begin(ObjectGuid::LowType receiver)
+    {
+        SweepCancelled();
+        if (!receiver || _pending.contains(receiver) || _pending.size() >= _maxLogins)
+            return {};
+
+        auto ticket = std::make_shared<MailLoginTicket>(receiver);
+        _pending.emplace(receiver, Pending{ticket, {}});
+        return ticket;
+    }
+
+    bool IsLoading(ObjectGuid::LowType receiver) const
+    {
+        auto found = _pending.find(receiver);
+        return found != _pending.end() && found->second.Ticket->IsLoading();
+    }
+
+    bool Enqueue(ObjectGuid::LowType receiver, std::unique_ptr<Delivery> delivery)
+    {
+        auto found = _pending.find(receiver);
+        if (!delivery || found == _pending.end() || !found->second.Ticket->IsLoading())
+            return false;
+
+        if (_deliveries >= _maxDeliveries || found->second.Deliveries.size() >= _maxPerLogin)
+        {
+            found->second.Ticket->_state.store(MailLoginTicket::State::Overflow);
+            return false;
+        }
+        found->second.Deliveries.push_back(std::move(delivery));
+        ++_deliveries;
+        return true;
+    }
+
+    std::vector<std::unique_ptr<Delivery>> Finish(std::shared_ptr<MailLoginTicket> const& ticket)
+    {
+        if (!ticket)
+            return {};
+
+        auto found = _pending.find(ticket->Receiver);
+        if (found == _pending.end() || found->second.Ticket != ticket)
+            return {};
+
+        auto deliveries = std::move(found->second.Deliveries);
+        _deliveries -= deliveries.size();
+        _pending.erase(found);
+        auto expected = MailLoginTicket::State::Loading;
+        if (!ticket->_state.compare_exchange_strong(expected, MailLoginTicket::State::Complete))
+            deliveries.clear();
+
+        return deliveries;
+    }
+
+    void SweepCancelled()
+    {
+        for (auto current = _pending.begin(); current != _pending.end();)
+        {
+            if (current->second.Ticket->IsLoading())
+            {
+                ++current;
+                continue;
+            }
+            _deliveries -= current->second.Deliveries.size();
+            current = _pending.erase(current);
+        }
+    }
+
+    void Clear()
+    {
+        for (auto const& entry : _pending)
+            entry.second.Ticket->Cancel();
+
+        _pending.clear();
+        _deliveries = 0;
+    }
+
+    std::size_t PendingLogins() const { return _pending.size(); }
+    std::size_t PendingDeliveries() const { return _deliveries; }
+private:
+    struct Pending
+    {
+        std::shared_ptr<MailLoginTicket> Ticket;
+        std::vector<std::unique_ptr<Delivery>> Deliveries;
+    };
+    std::unordered_map<ObjectGuid::LowType, Pending> _pending;
+    std::size_t _deliveries = 0;
+    std::size_t _maxLogins;
+    std::size_t _maxDeliveries;
+    std::size_t _maxPerLogin;
+};
+
 /**
  * @brief Owns the mail lifecycle bookkeeping that lives outside a single player
  * session: the per-character mail count mirrored in CharacterCache and the
@@ -33,6 +160,12 @@ class AC_GAME_API MailMgr
 {
 public:
     static MailMgr* instance();
+
+    std::shared_ptr<MailLoginTicket> BeginLogin(ObjectGuid::LowType receiver);
+    void CompleteLogin(std::shared_ptr<MailLoginTicket> const& ticket);
+    bool QueueForLoadingPlayer(MailDelivery& delivery);
+    void UpdatePendingDeliveries();
+    void ClearPendingDeliveries();
 
     /**
      * @brief Reports a mail row inserted for a character.

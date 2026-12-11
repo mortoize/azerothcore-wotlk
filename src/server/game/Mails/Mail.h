@@ -133,8 +133,12 @@ public:
 
 private:
     friend class MailDraft;
+    friend class MailMgr;
+    void Publish(Player* immediateReceiver);
+    void Publish(Player* immediateReceiver, bool committed);
     std::unique_ptr<Mail> _mail;
     std::map<ObjectGuid, Item*> _items;
+    bool _reported = false;
 };
 
 class MailDraft

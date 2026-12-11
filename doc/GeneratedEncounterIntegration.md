@@ -34,6 +34,11 @@ Destruction after rollback frees staged objects without touching the database.
 
 The existing default send path remains immediate. Deferred publication avoids
 phantom mailbox items and notification before a durable reward claim commits.
+During an in-flight login, a bounded GUID/ticket queue retains the committed payload
+until ObjectAccessor registration. Query-holder cancellation only signals atomically;
+the world loop releases cancelled payloads. Both client and headless login paths use
+this lifecycle. The legacy immediate send still supports an explicit loading Player,
+without retaining that pointer across a callback.
 
 ## Deferred talent reset
 

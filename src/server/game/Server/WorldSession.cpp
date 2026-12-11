@@ -34,6 +34,7 @@
 #include "GuildMgr.h"
 #include "Hyperlinks.h"
 #include "Log.h"
+#include "MailMgr.h"
 #include "MapMgr.h"
 #include "Metric.h"
 #include "MiscPackets.h"
@@ -169,6 +170,9 @@ WorldSession::WorldSession(uint32 id, std::string&& name, uint32 accountFlags, s
 /// WorldSession destructor
 WorldSession::~WorldSession()
 {
+    if (_mailLoginTicket)
+        _mailLoginTicket->Cancel();
+
     if (!_headless)
         LoginDatabase.Execute("UPDATE account SET totaltime = {} WHERE id = {}", GetTotalTime(), GetAccountId());
 
@@ -1428,6 +1432,12 @@ TransactionCallback& WorldSession::AddTransactionCallback(TransactionCallback&& 
 
 SQLQueryHolderCallback& WorldSession::AddQueryHolderCallback(SQLQueryHolderCallback&& callback)
 {
+    // Both client and PlayerBot logins pass through here before the asynchronous
+    // query finishes. Cancel their ticket when the owning session disappears,
+    // even while a database worker still owns the query holder.
+    if (auto* login = dynamic_cast<LoginQueryHolder*>(callback.m_holder.get()))
+        _mailLoginTicket = login->GetMailLoginTicket();
+
     return _queryHolderProcessor.AddCallback(std::move(callback));
 }
 

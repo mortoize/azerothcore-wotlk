@@ -140,6 +140,7 @@ World::World()
 /// World destructor
 World::~World()
 {
+    sMailMgr->ClearPendingDeliveries();
     CliCommandHolder* command = nullptr;
     while (_cliCmdQueue.next(command))
         delete command;
@@ -1132,6 +1133,7 @@ void World::DetectDBCLang()
 void World::Update(uint32 diff)
 {
     METRIC_TIMER("world_update_time_total");
+    sMailMgr->UpdatePendingDeliveries();
 
     ///- Update the game time and check for shutdown time
     _UpdateGameTime();

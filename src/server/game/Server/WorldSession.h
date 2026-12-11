@@ -290,18 +290,23 @@ enum CharterTypes
     ARENA_TEAM_CHARTER_5v5_TYPE                   = 5
 };
 
+class MailLoginTicket;
+
 class LoginQueryHolder : public CharacterDatabaseQueryHolder
 {
 public:
     LoginQueryHolder(uint32 accountId, ObjectGuid guid);
+    ~LoginQueryHolder() override;
 
     ObjectGuid GetGuid() const { return _guid; }
     uint32 GetAccountId() const { return _accountId; }
+    std::shared_ptr<MailLoginTicket> const& GetMailLoginTicket() const { return _mailLoginTicket; }
     bool Initialize();
 
 private:
     uint32 _accountId;
     ObjectGuid _guid;
+    std::shared_ptr<MailLoginTicket> _mailLoginTicket;
 };
 
 constexpr Seconds PLAY_TIME_LIMIT_APPROACHING_PARTIAL = Hours(2) + Minutes(30);
@@ -1313,6 +1318,7 @@ private:
     time_t _logoutTime;
     bool m_inQueue;                                     // session wait in auth.queue
     bool m_playerLoading;                               // code processed in LoginPlayer
+    std::shared_ptr<MailLoginTicket> _mailLoginTicket;
     bool m_playerLogout;                                // code processed in LogoutPlayer
     bool m_playerRecentlyLogout;
     bool m_playerSave;

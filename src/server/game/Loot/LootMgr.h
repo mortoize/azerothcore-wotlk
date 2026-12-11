@@ -74,7 +74,6 @@ enum PermissionTypes
     NONE_PERMISSION                     = 6
 };
 
-
 enum LootError
 {
     LOOT_ERROR_DIDNT_KILL               = 0,    // You don't have permission to loot that corpse.

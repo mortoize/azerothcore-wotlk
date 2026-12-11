@@ -282,7 +282,7 @@ void MailDraft::SendMailTo(CharacterDatabaseTransaction trans, MailReceiver cons
     if (deferredDelivery)
         *deferredDelivery = std::move(delivery);
     else
-        delivery->Publish();
+        delivery->Publish(pReceiver);
 }
 
 MailDelivery::MailDelivery() = default;
@@ -295,29 +295,57 @@ MailDelivery::~MailDelivery()
 
 void MailDelivery::Publish()
 {
+    Publish(nullptr, true);
+}
+
+void MailDelivery::Publish(Player* immediateReceiver)
+{
+    Publish(immediateReceiver, false);
+}
+
+void MailDelivery::Publish(Player* immediateReceiver, bool committed)
+{
     if (!_mail)
         return;
     ObjectGuid::LowType const receiver = _mail->receiver;
-    if (Player* player = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(receiver)))
+    if (!_reported)
+    {
+        sMailMgr->OnMailSent(receiver);
+        _reported = true;
+    }
+    // Explicit legacy receivers can still be in LoadFromDB, before ObjectAccessor registration.
+    Player* player = immediateReceiver ? immediateReceiver
+        : ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(receiver));
+    if (player)
     {
         // Login may have loaded the newly committed mail before this callback ran.
         if (player->GetMail(_mail->messageID))
         {
             _mail.reset();
-            sMailMgr->OnMailSent(receiver);
             return;
         }
         time_t const deliverTime = _mail->deliver_time;
         player->AddMail(_mail.release());
         for (auto const& [guid, item] : _items)
-            player->AddMItem(item);
+        {
+            // A login holder can read mail headers before the commit and items
+            // afterwards. Reuse that already-loaded item instead of leaking it.
+            Item* existing = player->GetMItem(item->GetGUID().GetCounter());
+            if (!existing)
+                player->AddMItem(item);
+            else if (existing != item)
+                delete item;
+        }
         _items.clear();
-        sMailMgr->OnMailSent(receiver);
         player->AddNewMailDeliverTime(deliverTime);
     }
     else
     {
+        // Legacy sends publish before their surrounding transaction completes;
+        // only the explicit post-commit API may retain a login delivery.
+        if (committed && sMailMgr->QueueForLoadingPlayer(*this))
+            return;
+
         _mail.reset();
-        sMailMgr->OnMailSent(receiver);
     }
 }

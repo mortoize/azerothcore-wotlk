@@ -35,6 +35,7 @@
 #include "InstanceSaveMgr.h"
 #include "Language.h"
 #include "Log.h"
+#include "MailMgr.h"
 #include "MapMgr.h"
 #include "Metric.h"
 #include "MotdMgr.h"
@@ -64,10 +65,19 @@
 #include "WorldSessionMgr.h"
 
 LoginQueryHolder::LoginQueryHolder(uint32 accountId, ObjectGuid guid)
-    : _accountId(accountId), _guid(guid) { }
+    : _accountId(accountId), _guid(guid), _mailLoginTicket(sMailMgr->BeginLogin(guid.GetCounter())) { }
+
+LoginQueryHolder::~LoginQueryHolder()
+{
+    if (_mailLoginTicket)
+        _mailLoginTicket->Cancel();
+}
 
 bool LoginQueryHolder::Initialize()
 {
+    if (!_mailLoginTicket || !_mailLoginTicket->IsLoading())
+        return false;
+
     SetSize(MAX_PLAYER_LOGIN_QUERY);
 
     bool res = true;
@@ -788,9 +798,13 @@ void WorldSession::HandlePlayerLoginOpcode(WorldPacket& recvData)
 
     std::shared_ptr<LoginQueryHolder> holder = std::make_shared<LoginQueryHolder>(GetAccountId(), playerGuid);
     if (!holder->Initialize())
+    {
+        SendCharLoginFailed(LoginFailureReason::Failed);
         return;
+    }
 
     m_playerLoading = true;
+    _mailLoginTicket = holder->GetMailLoginTicket();
     AddQueryHolderCallback(CharacterDatabase.DelayQueryHolder(holder)).AfterComplete([this](SQLQueryHolderBase const& holder)
     {
         HandlePlayerLoginFromDB(static_cast<LoginQueryHolder const&>(holder));
@@ -800,6 +814,17 @@ void WorldSession::HandlePlayerLoginOpcode(WorldPacket& recvData)
 void WorldSession::HandlePlayerLoginFromDB(LoginQueryHolder const& holder)
 {
     m_playerLoading = true; // Set here for direct callers.
+    _mailLoginTicket = holder.GetMailLoginTicket();
+    if (!_mailLoginTicket || !_mailLoginTicket->IsLoading())
+    {
+        if (_mailLoginTicket)
+            _mailLoginTicket->Cancel();
+
+        _mailLoginTicket.reset();
+        m_playerLoading = false;
+        SendCharLoginFailed(LoginFailureReason::Failed);
+        return;
+    }
     ObjectGuid playerGuid = holder.GetGuid();
 
     Player* pCurrChar = new Player(this);
@@ -809,6 +834,8 @@ void WorldSession::HandlePlayerLoginFromDB(LoginQueryHolder const& holder)
     // "GetAccountId() == db stored account id" checked in LoadFromDB (prevent login not own character using cheating tools)
     if (!pCurrChar->LoadFromDB(playerGuid, holder))
     {
+        _mailLoginTicket->Cancel();
+        _mailLoginTicket.reset();
         SetPlayer(nullptr);
         KickPlayer("WorldSession::HandlePlayerLogin Player::LoadFromDB failed"); // disconnect client, player no set to session and it will not deleted or saved at kick
         delete pCurrChar; // delete it manually
@@ -905,6 +932,8 @@ void WorldSession::HandlePlayerLoginFromDB(LoginQueryHolder const& holder)
 
     // Xinef: moved this from below
     ObjectAccessor::AddObject(pCurrChar);
+    sMailMgr->CompleteLogin(_mailLoginTicket);
+    _mailLoginTicket.reset();
 
     if (!pCurrChar->GetMap()->AddPlayerToMap(pCurrChar) || !pCurrChar->CheckInstanceLoginValid())
     {
