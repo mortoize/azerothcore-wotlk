@@ -73,6 +73,7 @@ class SpellScript;
 class StaticTransport;
 class Transport;
 class Unit;
+struct KillRewardPolicy;
 class Vehicle;
 class WorldObject;
 class WorldPacket;
@@ -583,6 +584,7 @@ public: /* UnitScript */
     void OnUnitEnterEvadeMode(Unit* unit, uint8 why);
     void OnUnitEnterCombat(Unit* unit, Unit* victim);
     void OnUnitExitCombat(Unit* unit);
+    void OnBeforeKillReward(Unit* victim, Unit* killer, KillRewardPolicy& policy);
     void OnUnitDeath(Unit* unit, Unit* killer);
     void OnUnitSetShapeshiftForm(Unit* unit, uint8 form);
 
@@ -746,6 +748,7 @@ public: /* PetScript */
 
 public: /* LootScript */
 
+    bool CanGenerateCreatureLoot(Creature const* creature, LootType type);
     void OnLootMoney(Player* player, uint32 gold);
 
 public: /* TicketScript */

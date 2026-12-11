@@ -5153,6 +5153,9 @@ void Spell::EffectSkinning(SpellEffIndex /*effIndex*/)
         return;
 
     Creature* creature = unitTarget->ToCreature();
+    if (!sScriptMgr->CanGenerateCreatureLoot(creature, LOOT_SKINNING))
+        return;
+
     int32 targetLevel = creature->GetLevel();
 
     uint32 skill = creature->GetCreatureTemplate()->GetRequiredLootSkill();

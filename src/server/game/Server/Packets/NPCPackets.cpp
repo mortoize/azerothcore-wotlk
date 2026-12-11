@@ -16,6 +16,7 @@
  */
 
 #include "NPCPackets.h"
+#include "NPCHandler.h"
 
 void WorldPackets::NPC::Hello::Read()
 {
@@ -65,5 +66,20 @@ WorldPacket const* WorldPackets::NPC::TrainerBuySucceeded::Write()
     _worldPacket << TrainerGUID;
     _worldPacket << int32(SpellID);
 
+    return &_worldPacket;
+}
+
+WorldPacket const* WorldPackets::NPC::GossipTextUpdate::Write()
+{
+    _worldPacket << TextId;
+    for (uint8 i = 0; i < MAX_GOSSIP_TEXT_OPTIONS; ++i)
+    {
+        _worldPacket << float(i == 0 ? 1 : 0);
+        _worldPacket << (i == 0 ? Text : std::string{});
+        _worldPacket << (i == 0 ? Text : std::string{});
+        _worldPacket << uint32(0);
+        for (uint8 j = 0; j < MAX_GOSSIP_TEXT_EMOTES; ++j)
+            _worldPacket << uint32(0) << uint32(0);
+    }
     return &_worldPacket;
 }

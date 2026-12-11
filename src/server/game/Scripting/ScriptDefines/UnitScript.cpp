@@ -129,6 +129,11 @@ void ScriptMgr::OnUnitExitCombat(Unit* unit)
     CALL_ENABLED_HOOKS(UnitScript, UNITHOOK_ON_UNIT_EXIT_COMBAT, script->OnUnitExitCombat(unit));
 }
 
+void ScriptMgr::OnBeforeKillReward(Unit* victim, Unit* killer, KillRewardPolicy& policy)
+{
+    CALL_ENABLED_HOOKS(UnitScript, UNITHOOK_ON_BEFORE_KILL_REWARD, script->OnBeforeKillReward(victim, killer, policy));
+}
+
 void ScriptMgr::OnUnitDeath(Unit* unit, Unit* killer)
 {
     CALL_ENABLED_HOOKS(UnitScript, UNITHOOK_ON_UNIT_DEATH, script->OnUnitDeath(unit, killer));

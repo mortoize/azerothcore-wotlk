@@ -37,6 +37,7 @@
 #include "ObjectMgr.h"
 #include "Pet.h"
 #include "PoolMgr.h"
+#include "PublicEncounterHazards.h"
 #include "ScriptMgr.h"
 #include "TC9Sidecar.h"
 #include "Transport.h"
@@ -53,6 +54,7 @@ ZoneDynamicInfo::ZoneDynamicInfo() : MusicId(0), DefaultWeather(nullptr), Weathe
 
 Map::~Map()
 {
+    PublicEncounter::SetCustomEncounterMode(GetId(), GetInstanceId(), false);
     // UnloadAll must be called before deleting the map
 
     // Kill all scheduled events without executing them, since the map and its objects are being destroyed.

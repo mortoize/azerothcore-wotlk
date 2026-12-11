@@ -20,6 +20,8 @@
 #include "BattlefieldMgr.h"
 #include "BattlegroundIC.h"
 #include "Chat.h"
+#include "Creature.h"
+#include "CreatureAI.h"
 #include "DBCStores.h"
 #include "InstanceScript.h"
 #include "ObjectMgr.h"
@@ -579,6 +581,11 @@ uint32 SpellMgr::GetSpellIdForDifficulty(uint32 spellId, WorldObject const* cast
 
 SpellInfo const* SpellMgr::GetSpellForDifficultyFromSpell(SpellInfo const* spell, WorldObject const* caster) const
 {
+    if (caster)
+        if (Creature const* creature = caster->ToCreature())
+            if (creature->IsAIEnabled && creature->AI() && !creature->AI()->CanUseNativeSpellDifficulty(spell))
+                return spell;
+
     uint32 newSpellId = GetSpellIdForDifficulty(spell->Id, caster);
     SpellInfo const* newSpell = GetSpellInfo(newSpellId);
     if (!newSpell)

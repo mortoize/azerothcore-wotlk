@@ -165,6 +165,10 @@ public:
     virtual void SpellHitTarget(Unit* /*target*/, SpellInfo const* /*spell*/) {}
 
     // Called when the creature begins casting a spell (has cast time or is channeled)
+    // Scripted encounter plans may own difficulty scaling and require the exact spell root.
+    // Native AI keeps its existing map-difficulty remapping by default.
+    virtual bool CanUseNativeSpellDifficulty(SpellInfo const* /*spell*/) const { return true; }
+
     virtual void OnSpellStart(SpellInfo const* /*spell*/) {}
 
     // Called when the creature successfully executes a spell cast

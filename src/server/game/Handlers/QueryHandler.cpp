@@ -281,6 +281,9 @@ void WorldSession::HandleNpcTextQueryOpcode(WorldPacket& recvData)
 
     recvData >> guid;
 
+    if (_player->PlayerTalkClass->SendGossipMenuTextQuery(textID, guid))
+        return;
+
     GossipText const* gossip = sObjectMgr->GetGossipText(textID);
 
     WorldPacket data(SMSG_NPC_TEXT_UPDATE, 100);          // guess size

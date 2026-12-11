@@ -24,6 +24,15 @@
 
 namespace WorldPackets::NPC
 {
+    class GossipTextUpdate final : public ServerPacket
+    {
+    public:
+        GossipTextUpdate() : ServerPacket(SMSG_NPC_TEXT_UPDATE) { }
+        WorldPacket const* Write() override;
+        uint32 TextId = 0;
+        std::string Text;
+    };
+
     // CMSG_BANKER_ACTIVATE
     // CMSG_BATTLEMASTER_HELLO
     // CMSG_BINDER_ACTIVATE

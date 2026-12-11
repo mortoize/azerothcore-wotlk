@@ -272,6 +272,10 @@ public:
     [[nodiscard]] bool IsGossipOptionCoded(uint32 selection) const { return _gossipMenu.IsMenuItemCoded(selection); }
 
     void SendGossipMenu(uint32 titleTextId, ObjectGuid objectGUID);
+    // Per-session body text; proactively refreshes the client cache on every display.
+    // Call after building menu actions. Empty/oversized bodies close the conversation.
+    void SendGossipMenuText(ObjectGuid objectGUID, std::string const& text);
+    bool SendGossipMenuTextQuery(uint32 textId, ObjectGuid objectGUID) const;
     void SendCloseGossip();
     void SendPointOfInterest(uint32 poiId) const;
 
@@ -292,5 +296,8 @@ private:
     GossipMenu _gossipMenu;
     QuestMenu  _questMenu;
     WorldSession* _session;
+    std::string _gossipBodyText;
+    ObjectGuid _gossipBodySender;
+    static constexpr uint32 DynamicTextId = 2147483646;
 };
 #endif

@@ -44,12 +44,15 @@ enum UnitHook
     UNITHOOK_ON_UNIT_EXIT_COMBAT,
     UNITHOOK_ON_UNIT_DEATH,
     UNITHOOK_ON_UNIT_SET_SHAPESHIFT_FORM,
+    UNITHOOK_ON_BEFORE_KILL_REWARD,
     UNITHOOK_END
 };
 
 enum ReputationRank : uint8;
 class ByteBuffer;
 struct BuildValuesCachePosPointers;
+
+struct KillRewardPolicy;
 
 class UnitScript : public ScriptObject
 {
@@ -108,6 +111,9 @@ public:
     virtual void OnUnitEnterEvadeMode(Unit* /*unit*/, uint8 /*evadeReason*/) { }
     virtual void OnUnitEnterCombat(Unit* /*unit*/, Unit* /*victim*/) { }
     virtual void OnUnitExitCombat(Unit* /*unit*/) { }
+    // Runs once per death before native rewards. Defaults preserve every reward channel.
+    virtual void OnBeforeKillReward(Unit* /*victim*/, Unit* /*killer*/, KillRewardPolicy& /*policy*/) { }
+
     virtual void OnUnitDeath(Unit* /*unit*/, Unit* /*killer*/) { }
     virtual void OnUnitSetShapeshiftForm(Unit* /*unit*/, uint8 /*form*/) { }
 };

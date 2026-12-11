@@ -184,26 +184,26 @@ void MailDraft::SendReturnToSender(uint32 /*sender_acc*/, ObjectGuid::LowType se
     SendMailTo(trans, MailReceiver(receiver, receiver_guid), MailSender(MAIL_NORMAL, sender_guid), MAIL_CHECK_MASK_RETURNED, 0);
 }
 
-void MailDraft::SendMailTo(CharacterDatabaseTransaction trans, MailReceiver const& receiver, MailSender const& sender, MailCheckMask checked, uint32 deliver_delay, uint32 custom_expiration, bool deleteMailItemsFromDB, bool sendMail)
+void MailDraft::SendMailTo(CharacterDatabaseTransaction trans, MailReceiver const& receiver, MailSender const& sender, MailCheckMask checked, uint32 deliver_delay, uint32 custom_expiration, bool deleteMailItemsFromDB, bool sendMail, std::unique_ptr<MailDelivery>* deferredDelivery)
 {
+    if (deferredDelivery)
+        deferredDelivery->reset();
     sScriptMgr->OnBeforeMailDraftSendMailTo(this, receiver, sender, checked, deliver_delay, custom_expiration, deleteMailItemsFromDB, sendMail);
 
     if (deleteMailItemsFromDB) // can be changed in the hook
         deleteIncludedItems(trans, true);
 
     if (!sendMail) // can be changed in the hook
+    {
+        if (deferredDelivery)
+            deleteIncludedItems(CharacterDatabaseTransaction(nullptr));
         return;
+    }
 
     Player* pReceiver = receiver.GetPlayer();               // can be nullptr
 
     if (pReceiver)
         prepareItems(pReceiver, trans);                            // generate mail template items
-
-    // Callers that only know the receiver's guid must still reach an online receiver's in-memory
-    // mailbox, otherwise the mail is written to the database only and stays invisible (and
-    // unannounced) until that character relogs
-    if (!pReceiver)
-        pReceiver = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(receiver.GetPlayerGUIDLow()));
 
     uint32 mailId = sObjectMgr->GenerateMailID();
 
@@ -259,54 +259,65 @@ void MailDraft::SendMailTo(CharacterDatabaseTransaction trans, MailReceiver cons
         trans->Append(stmt);
     }
 
-    sMailMgr->OnMailSent(receiver.GetPlayerGUIDLow());
+    auto delivery = std::make_unique<MailDelivery>();
+    delivery->_mail = std::make_unique<Mail>();
+    Mail& mail = *delivery->_mail;
+    mail.messageID = mailId;
+    mail.mailTemplateId = GetMailTemplateId();
+    mail.subject = GetSubject();
+    mail.body = GetBody();
+    mail.money = GetMoney();
+    mail.COD = GetCOD();
+    for (auto const& [guid, item] : m_items)
+        mail.AddItem(item->GetGUID().GetCounter(), item->GetEntry());
+    mail.messageType = sender.GetMailMessageType();
+    mail.stationery = sender.GetStationery();
+    mail.sender = sender.GetSenderId();
+    mail.receiver = receiver.GetPlayerGUIDLow();
+    mail.expire_time = expire_time;
+    mail.deliver_time = deliver_time;
+    mail.checked = checked;
+    mail.state = MAIL_STATE_UNCHANGED;
+    delivery->_items.swap(m_items);
+    if (deferredDelivery)
+        *deferredDelivery = std::move(delivery);
+    else
+        delivery->Publish();
+}
 
-    // For online receiver update in game mail status and data
-    if (pReceiver)
+MailDelivery::MailDelivery() = default;
+
+MailDelivery::~MailDelivery()
+{
+    for (auto const& [guid, item] : _items)
+        delete item;
+}
+
+void MailDelivery::Publish()
+{
+    if (!_mail)
+        return;
+    ObjectGuid::LowType const receiver = _mail->receiver;
+    if (Player* player = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(receiver)))
     {
-        Mail* m = new Mail;
-        m->messageID = mailId;
-        m->mailTemplateId = GetMailTemplateId();
-        m->subject = GetSubject();
-        m->body = GetBody();
-        m->money = GetMoney();
-        m->COD = GetCOD();
-
-        for (MailItemMap::const_iterator mailItemIter = m_items.begin(); mailItemIter != m_items.end(); ++mailItemIter)
+        // Login may have loaded the newly committed mail before this callback ran.
+        if (player->GetMail(_mail->messageID))
         {
-            Item* item = mailItemIter->second;
-            m->AddItem(item->GetGUID().GetCounter(), item->GetEntry());
+            _mail.reset();
+            sMailMgr->OnMailSent(receiver);
+            return;
         }
-
-        m->messageType = sender.GetMailMessageType();
-        m->stationery = sender.GetStationery();
-        m->sender = sender.GetSenderId();
-        m->receiver = receiver.GetPlayerGUIDLow();
-        m->expire_time = expire_time;
-        m->deliver_time = deliver_time;
-        m->checked = checked;
-        m->state = MAIL_STATE_UNCHANGED;
-
-        pReceiver->AddMail(m);                           // to insert new mail to beginning of maillist
-
-        if (!m_items.empty())
-        {
-            for (MailItemMap::iterator mailItemIter = m_items.begin(); mailItemIter != m_items.end(); ++mailItemIter)
-            {
-                pReceiver->AddMItem(mailItemIter->second);
-            }
-
-            // The receiver owns the items now, so drop them from the draft without deleting them.
-            // The offline path below does the same through deleteIncludedItems, and a draft reused
-            // for another receiver must not attach them a second time
-            m_items.clear();
-        }
-
-        // Announce last: the notification may push the inbox, which has to contain this mail already
-        pReceiver->AddNewMailDeliverTime(deliver_time);
+        time_t const deliverTime = _mail->deliver_time;
+        player->AddMail(_mail.release());
+        for (auto const& [guid, item] : _items)
+            player->AddMItem(item);
+        _items.clear();
+        sMailMgr->OnMailSent(receiver);
+        player->AddNewMailDeliverTime(deliverTime);
     }
-    else if (!m_items.empty())
+    else
     {
-        deleteIncludedItems(CharacterDatabaseTransaction(nullptr));
+        _mail.reset();
+        sMailMgr->OnMailSent(receiver);
     }
 }

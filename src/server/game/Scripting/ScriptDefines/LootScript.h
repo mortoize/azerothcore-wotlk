@@ -18,12 +18,14 @@
 #ifndef SCRIPT_OBJECT_LOOT_SCRIPT_H_
 #define SCRIPT_OBJECT_LOOT_SCRIPT_H_
 
+#include "LootDefines.h"
 #include "ScriptObject.h"
 #include <vector>
 
 enum LootHook
 {
     LOOTHOOK_ON_LOOT_MONEY,
+    LOOTHOOK_CAN_GENERATE_CREATURE_LOOT,
     LOOTHOOK_END
 };
 
@@ -41,6 +43,9 @@ public:
      * @param player Contains information about the Player
      * @param gold Contains information about money
      */
+    // Veto native generation/harvesting, not access to a custom corpse loot already filled.
+    virtual bool CanGenerateCreatureLoot(Creature const* /*creature*/, LootType /*type*/) { return true; }
+
     virtual void OnLootMoney(Player* /*player*/, uint32 /*gold*/) { }
 };
 

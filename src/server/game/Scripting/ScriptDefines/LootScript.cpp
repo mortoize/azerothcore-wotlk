@@ -19,6 +19,11 @@
 #include "ScriptMgr.h"
 #include "ScriptMgrMacros.h"
 
+bool ScriptMgr::CanGenerateCreatureLoot(Creature const* creature, LootType type)
+{
+    CALL_ENABLED_BOOLEAN_HOOKS(LootScript, LOOTHOOK_CAN_GENERATE_CREATURE_LOOT, !script->CanGenerateCreatureLoot(creature, type));
+}
+
 void ScriptMgr::OnLootMoney(Player* player, uint32 gold)
 {
     ASSERT(player);

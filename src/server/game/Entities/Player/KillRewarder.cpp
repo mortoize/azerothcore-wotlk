@@ -66,8 +66,13 @@
 // 4.4. Give kill credit (player must not be in group, or he must be alive or without corpse).
 // 5. Credit instance encounter.
 KillRewarder::KillRewarder(Player* killer, Unit* victim, bool isBattleGround) :
+    KillRewarder(killer, victim, isBattleGround, KillRewardPolicy{})
+{
+}
+
+KillRewarder::KillRewarder(Player* killer, Unit* victim, bool isBattleGround, KillRewardPolicy const& policy) :
 // 1. Initialize internal variables to default values.
-        _killer(killer), _victim(victim), _group(killer->GetGroup()),
+        _policy(policy), _killer(killer), _victim(victim), _group(killer->GetGroup()),
         _groupRate(1.0f), _maxNotGrayMember(nullptr), _maxNotGrayMemberLevel(0), _count(0), _aliveSumLevel(0), _sumLevel(0), _xp(0),
         _isFullXP(false), _maxLevel(0), _isBattleGround(isBattleGround), _isPvP(false)
 {
@@ -124,6 +129,9 @@ void KillRewarder::_InitGroupData()
 
 void KillRewarder::_InitXP(Player* player)
 {
+    if (!_policy.Experience)
+        return;
+
     // Get initial value of XP for kill.
     // XP is given:
     // * on battlegrounds;
@@ -213,9 +221,10 @@ void KillRewarder::_RewardPlayer(Player* player, bool isDungeon)
     if (!_isBattleGround)
     {
         // 4.1. Give honor (player must be alive and not on BG).
-        _RewardHonor(player);
+        if (_policy.Honor)
+            _RewardHonor(player);
         // 4.1.1 Send player killcredit for quests with PlayerSlain
-        if (_victim->IsPlayer())
+        if (_policy.Credit && _victim->IsPlayer())
             player->KilledPlayerCredit();
     }
 
@@ -234,8 +243,10 @@ void KillRewarder::_RewardPlayer(Player* player, bool isDungeon)
         if (!_isBattleGround)
         {
             // If killer is in dungeon then all members receive full reputation at kill.
-            _RewardReputation(player);
-            _RewardKillCredit(player);
+            if (_policy.Reputation)
+                _RewardReputation(player);
+            if (_policy.Credit)
+                _RewardKillCredit(player);
         }
     }
 }
@@ -307,10 +318,11 @@ void KillRewarder::Reward()
     }
 
     // 5. Credit instance encounter.
-    if (Creature* victim = _victim->ToCreature())
-        if (victim->IsDungeonBoss())
-            if (Map* map = _victim->FindMap())
-                map->UpdateEncounterState(ENCOUNTER_CREDIT_KILL_CREATURE, _victim->GetEntry(), _victim);
+    if (_policy.Credit)
+        if (Creature* victim = _victim->ToCreature())
+            if (victim->IsDungeonBoss())
+                if (Map* map = _victim->FindMap())
+                    map->UpdateEncounterState(ENCOUNTER_CREDIT_KILL_CREATURE, _victim->GetEntry(), _victim);
 }
 
 Unit* KillRewarder::GetVictim()

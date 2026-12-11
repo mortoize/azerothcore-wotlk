@@ -18,6 +18,7 @@
 #include "GossipDef.h"
 #include "Formulas.h"
 #include "Object.h"
+#include "NPCPackets.h"
 #include "ObjectMgr.h"
 #include "Opcodes.h"
 #include "Player.h"
@@ -188,10 +189,17 @@ void PlayerMenu::ClearMenus()
 {
     _gossipMenu.ClearMenu();
     _questMenu.ClearMenu();
+    _gossipBodyText.clear();
+    _gossipBodySender.Clear();
 }
 
 void PlayerMenu::SendGossipMenu(uint32 titleTextId, ObjectGuid objectGUID)
 {
+    if (titleTextId != DynamicTextId)
+    {
+        _gossipBodyText.clear();
+        _gossipBodySender.Clear();
+    }
     _gossipMenu.SetSenderGUID(objectGUID);
 
     WorldPacket data(SMSG_GOSSIP_MESSAGE, 24 + _gossipMenu.GetMenuItemCount() * 100 + _questMenu.GetMenuItemCount() * 75);     // guess size
@@ -236,9 +244,35 @@ void PlayerMenu::SendGossipMenu(uint32 titleTextId, ObjectGuid objectGUID)
     _session->SendPacket(&data);
 }
 
+void PlayerMenu::SendGossipMenuText(ObjectGuid objectGUID, std::string const& text)
+{
+    if (!objectGUID || text.empty() || text.size() > 8192 || text.find(char(0)) != std::string::npos)
+    {
+        SendCloseGossip();
+        return;
+    }
+    _gossipBodyText = text;
+    _gossipBodySender = objectGUID;
+    SendGossipMenuTextQuery(DynamicTextId, objectGUID);
+    SendGossipMenu(DynamicTextId, objectGUID);
+}
+
+bool PlayerMenu::SendGossipMenuTextQuery(uint32 textId, ObjectGuid objectGUID) const
+{
+    if (textId != DynamicTextId || objectGUID != _gossipBodySender || _gossipBodyText.empty())
+        return false;
+    WorldPackets::NPC::GossipTextUpdate data;
+    data.TextId = DynamicTextId;
+    data.Text = _gossipBodyText;
+    _session->SendPacket(data.Write());
+    return true;
+}
+
 void PlayerMenu::SendCloseGossip()
 {
     _gossipMenu.SetSenderGUID(ObjectGuid::Empty);
+    _gossipBodyText.clear();
+    _gossipBodySender.Clear();
 
     WorldPacket data(SMSG_GOSSIP_COMPLETE, 0);
     _session->SendPacket(&data);

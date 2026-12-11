@@ -3755,11 +3755,19 @@ uint32 Player::resetTalentsCost() const
 
 bool Player::resetTalents(bool noResetCost)
 {
+    return resetTalents(noResetCost, false);
+}
+
+bool Player::resetTalents(bool noResetCost, bool deferPersistence)
+{
+    if (deferPersistence && (!noResetCost || GetPet() || GetTemporaryUnsummonedPetNumber()))
+        return false;
+
     sScriptMgr->OnPlayerTalentsReset(this, noResetCost);
 
     // xinef: remove at login flag upon talents reset
     if (HasAtLoginFlag(AT_LOGIN_RESET_TALENTS))
-        RemoveAtLoginFlag(AT_LOGIN_RESET_TALENTS, true);
+        RemoveAtLoginFlag(AT_LOGIN_RESET_TALENTS, !deferPersistence);
 
     // xinef: get max available talent points amount
     uint32 talentPointsForLevel = CalculateTalentsPoints();
@@ -3781,7 +3789,8 @@ bool Player::resetTalents(bool noResetCost)
         }
     }
 
-    RemovePet(nullptr, PET_SAVE_NOT_IN_SLOT, true);
+    if (!deferPersistence)
+        RemovePet(nullptr, PET_SAVE_NOT_IN_SLOT, true);
 
     // xinef: reset talents
     for (PlayerTalentMap::iterator iter = m_talents.begin(); iter != m_talents.end(); )
@@ -3830,7 +3839,8 @@ bool Player::resetTalents(bool noResetCost)
     if (!HasSpell(674) && CanDualWield())
         SetCanDualWield(false);
 
-    AutoUnequipOffhandIfNeed();
+    if (!deferPersistence)
+        AutoUnequipOffhandIfNeed();
 
     // pussywizard: removed saving to db, nothing important happens and saving only spells and talents may cause data integrity problems (eg. with skills saved to db)
     SetFreeTalentPoints(talentPointsForLevel);
@@ -8158,6 +8168,14 @@ void Player::SendLoot(ObjectGuid guid, LootType loot_type)
         }
 
         if (loot_type == LOOT_PICKPOCKETING && IsFriendlyTo(creature))
+        {
+            SendLootRelease(guid);
+            return;
+        }
+
+        LootType const requestedType = creature->loot.loot_type == LOOT_SKINNING ? LOOT_SKINNING : loot_type;
+        if ((requestedType == LOOT_SKINNING || requestedType == LOOT_PICKPOCKETING) &&
+            !sScriptMgr->CanGenerateCreatureLoot(creature, requestedType))
         {
             SendLootRelease(guid);
             return;
@@ -12711,7 +12729,12 @@ bool Player::GetsRecruitAFriendBonus(bool forXP)
 
 void Player::RewardPlayerAndGroupAtKill(Unit* victim, bool isBattleGround)
 {
-    KillRewarder(this, victim, isBattleGround).Reward();
+    RewardPlayerAndGroupAtKill(victim, isBattleGround, nullptr);
+}
+
+void Player::RewardPlayerAndGroupAtKill(Unit* victim, bool isBattleGround, KillRewardPolicy const* policy)
+{
+    KillRewarder(this, victim, isBattleGround, policy ? *policy : KillRewardPolicy{}).Reward();
 }
 
 void Player::RewardPlayerAndGroupAtEvent(uint32 creature_id, WorldObject* pRewardSource)
@@ -13638,6 +13661,14 @@ LootItem* Player::StoreLootItem(uint8 lootSlot, Loot* loot, InventoryResult& msg
     }
 
     return item;
+}
+
+void Player::RecalculateQuestRewardTalentPoints()
+{
+    m_questRewardTalentCount = 0;
+    for (uint32 questId : m_RewardedQuests)
+        if (Quest const* quest = sObjectMgr->GetQuestTemplate(questId))
+            m_questRewardTalentCount += quest->GetBonusTalents();
 }
 
 uint32 Player::CalculateTalentsPoints() const

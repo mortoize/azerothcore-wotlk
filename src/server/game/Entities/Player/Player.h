@@ -57,6 +57,7 @@ class CharacterCreateInfo;
 class Creature;
 class DynamicObject;
 class Group;
+struct KillRewardPolicy;
 class Guild;
 class OutdoorPvP;
 class Pet;
@@ -1734,9 +1735,15 @@ public:
     [[nodiscard]] uint32 GetFreeTalentPoints() const { return GetUInt32Value(PLAYER_CHARACTER_POINTS1); }
     void SetFreeTalentPoints(uint32 points);
     bool resetTalents(bool noResetCost = false);
+    // Deferred mode requires a free reset and no active/temporarily unsummoned pet.
+    // The caller must handle offhand equipment and persist the full character atomically.
+    bool resetTalents(bool noResetCost, bool deferPersistence);
     [[nodiscard]] uint32 resetTalentsCost() const;
     bool IsMaxLevel() const;
     void InitTalentForLevel();
+    // Rebuild only the quest-derived counter after in-memory rewarded-quest edits.
+    // Does not save, reset talents or send packets. Reinitialize free points separately.
+    void RecalculateQuestRewardTalentPoints();
     void BuildPlayerTalentsInfoData(WorldPacket* data);
     void BuildPetTalentsInfoData(WorldPacket* data);
     void SendTalentsInfoData(bool pet);
@@ -2123,6 +2130,7 @@ public:
     bool IsAtLootRewardDistance(WorldObject const* pRewardSource) const;
     bool IsAtRecruitAFriendDistance(WorldObject const* pOther) const;
     void RewardPlayerAndGroupAtKill(Unit* victim, bool isBattleGround);
+    void RewardPlayerAndGroupAtKill(Unit* victim, bool isBattleGround, KillRewardPolicy const* policy);
     void RewardPlayerAndGroupAtEvent(uint32 creature_id, WorldObject* pRewardSource);
     bool isHonorOrXPTarget(Unit* victim) const;
 

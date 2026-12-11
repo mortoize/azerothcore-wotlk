@@ -22,6 +22,7 @@
 #include "DatabaseEnvFwd.h"
 #include "ObjectGuid.h"
 #include <map>
+#include <memory>
 
 struct AuctionEntry;
 struct CalendarEvent;
@@ -115,6 +116,27 @@ private:
     ObjectGuid::LowType  m_receiver_lowguid;
 };
 
+struct Mail;
+
+// Owns staged in-memory mail/items until its database transaction commits. On failure,
+// destruction releases objects without touching the rolled-back database. Publish only
+// after a confirmed commit, on the world thread; it resolves the recipient again and is
+// idempotent. No Player pointer survives a transaction callback.
+class MailDelivery
+{
+public:
+    MailDelivery();
+    ~MailDelivery();
+    MailDelivery(MailDelivery const&) = delete;
+    MailDelivery& operator=(MailDelivery const&) = delete;
+    void Publish();
+
+private:
+    friend class MailDraft;
+    std::unique_ptr<Mail> _mail;
+    std::map<ObjectGuid, Item*> _items;
+};
+
 class MailDraft
 {
     typedef std::map<ObjectGuid, Item*> MailItemMap;
@@ -139,7 +161,7 @@ public:                                                 // modifiers
 
 public:                                                 // finishers
     void SendReturnToSender(uint32 sender_acc, ObjectGuid::LowType sender_guid, ObjectGuid::LowType receiver_guid, CharacterDatabaseTransaction trans);
-    void SendMailTo(CharacterDatabaseTransaction trans, MailReceiver const& receiver, MailSender const& sender, MailCheckMask checked = MAIL_CHECK_MASK_NONE, uint32 deliver_delay = 0, uint32 custom_expiration = 0, bool deleteMailItemsFromDB = false, bool sendMail = true);
+    void SendMailTo(CharacterDatabaseTransaction trans, MailReceiver const& receiver, MailSender const& sender, MailCheckMask checked = MAIL_CHECK_MASK_NONE, uint32 deliver_delay = 0, uint32 custom_expiration = 0, bool deleteMailItemsFromDB = false, bool sendMail = true, std::unique_ptr<MailDelivery>* deferredDelivery = nullptr);
 
 private:
     void deleteIncludedItems(CharacterDatabaseTransaction trans, bool inDB = false);

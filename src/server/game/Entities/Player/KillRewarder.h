@@ -19,6 +19,7 @@
 #define __KILL_REWARDER_H__
 
 #include "Define.h"
+#include "KillRewardPolicy.h"
 
 class Group;
 class Player;
@@ -28,6 +29,7 @@ class AC_GAME_API KillRewarder
 {
 public:
     KillRewarder(Player* killer, Unit* victim, bool isBattleGround);
+    KillRewarder(Player* killer, Unit* victim, bool isBattleGround, KillRewardPolicy const& policy);
 
     void Reward();
     Unit* GetVictim();
@@ -45,6 +47,7 @@ private:
     void _RewardGroup();
     uint8 _GetPlayerLevel(Player const* player);
 
+    KillRewardPolicy _policy;
     Player* _killer;
     Unit* _victim;
     Group* _group;

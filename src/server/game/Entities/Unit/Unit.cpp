@@ -41,6 +41,7 @@
 #include "GameTime.h"
 #include "GridNotifiersImpl.h"
 #include "Group.h"
+#include "KillRewardPolicy.h"
 #include "Log.h"
 #include "MapMgr.h"
 #include "MoveSpline.h"
@@ -13693,6 +13694,11 @@ void Unit::Kill(Unit* killer, Unit* victim, bool durabilityLoss, WeaponAttackTyp
     Player* player = killer ? killer->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
     Creature* creature = victim->ToCreature();
 
+    KillRewardPolicy rewardPolicy;
+    sScriptMgr->OnBeforeKillReward(victim, killer, rewardPolicy);
+    if (creature)
+        rewardPolicy.Loot = rewardPolicy.Loot && sScriptMgr->CanGenerateCreatureLoot(creature, LOOT_CORPSE);
+
     bool isRewardAllowed = true;
     if (creature)
     {
@@ -13737,7 +13743,7 @@ void Unit::Kill(Unit* killer, Unit* victim, bool durabilityLoss, WeaponAttackTyp
         {
             group->BroadcastPacket(&data, group->GetMemberGroup(player->GetGUID()));
 
-            if (creature)
+            if (creature && rewardPolicy.Loot)
             {
                 group->UpdateLooterGuid(creature, true);
                 if (group->GetLooterGuid() && group->GetLootMethod() != FREE_FOR_ALL)
@@ -13755,7 +13761,7 @@ void Unit::Kill(Unit* killer, Unit* victim, bool durabilityLoss, WeaponAttackTyp
         {
             player->SendDirectMessage(&data);
 
-            if (creature)
+            if (creature && rewardPolicy.Loot)
             {
                 WorldPacket data2(SMSG_LOOT_LIST, 8 + 1 + 1);
                 data2 << creature->GetGUID();
@@ -13771,13 +13777,14 @@ void Unit::Kill(Unit* killer, Unit* victim, bool durabilityLoss, WeaponAttackTyp
             Loot* loot = &creature->loot;
             loot->clear();
 
-            if (uint32 lootid = creature->GetCreatureTemplate()->lootid)
-                loot->FillLoot(lootid, LootTemplates_Creature, looter, false, false, creature->GetLootMode(), creature);
+            if (rewardPolicy.Loot)
+                if (uint32 lootid = creature->GetCreatureTemplate()->lootid)
+                    loot->FillLoot(lootid, LootTemplates_Creature, looter, false, false, creature->GetLootMode(), creature);
 
-            if (creature->GetLootMode())
+            if (rewardPolicy.Loot && creature->GetLootMode())
                 loot->generateMoneyLoot(creature->GetCreatureTemplate()->mingold, creature->GetCreatureTemplate()->maxgold);
 
-            if (group)
+            if (group && rewardPolicy.Loot)
             {
                 if (hasLooterGuid)
                     group->SendLooter(creature, looter);
@@ -13790,7 +13797,7 @@ void Unit::Kill(Unit* killer, Unit* victim, bool durabilityLoss, WeaponAttackTyp
             }
         }
 
-        player->RewardPlayerAndGroupAtKill(victim, false);
+        player->RewardPlayerAndGroupAtKill(victim, false, &rewardPolicy);
     }
 
     // Do KILL and KILLED procs. KILL proc is called only for the unit who landed the killing blow (and its owner - for pets and totems) regardless of who tapped the victim
@@ -13812,7 +13819,7 @@ void Unit::Kill(Unit* killer, Unit* victim, bool durabilityLoss, WeaponAttackTyp
 
     // update get killing blow achievements, must be done before setDeathState to be able to require auras on target
     // and before Spirit of Redemption as it also removes auras
-    if (killer)
+    if (killer && rewardPolicy.Credit)
         if (Player* killerPlayer = killer->GetCharmerOrOwnerPlayerOrPlayerItself())
             killerPlayer->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_GET_KILLING_BLOWS, 1, 0, victim);
 
@@ -13943,11 +13950,11 @@ void Unit::Kill(Unit* killer, Unit* victim, bool durabilityLoss, WeaponAttackTyp
             }
         }
 
-        if (player)
+        if (player && rewardPolicy.Credit)
             sScriptMgr->OnPlayerCreatureKillCredit(player, creature);
 
         // Dungeon specific stuff, only applies to players killing creatures
-        if (creature->GetInstanceId())
+        if (rewardPolicy.Bind && creature->GetInstanceId())
         {
             Map* instanceMap = creature->GetMap();
             //Player* creditedPlayer = GetCharmerOrOwnerPlayerOrPlayerItself();
