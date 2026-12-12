@@ -17,6 +17,7 @@
 
 #include "Common.h"
 #include "Item.h"
+#include "ItemPackets.h"
 #include "ItemRecovery.h"
 #include "Log.h"
 #include "ObjectAccessor.h"
@@ -29,8 +30,6 @@
 #include "WorldPacket.h"
 #include "WorldSession.h"
 #include <cmath>
-
-#include "ItemPackets.h"
 
 void WorldSession::HandleSplitItemOpcode(WorldPackets::Item::SplitItem& packet)
 {
@@ -1367,6 +1366,20 @@ void WorldSession::HandleSocketOpcode(WorldPackets::Item::SocketGems& packet)
                 return;
             }
         }
+    }
+
+    if (!sScriptMgr->OnPlayerCanSocketGems(_player, itemTarget))
+        return;
+
+    itemTarget = _player->GetItemByGuid(packet.ItemGuid);
+    if (!itemTarget || itemTarget->GetTemplate() != itemProto)
+        return;
+
+    for (uint8 i = 0; i < MAX_GEM_SOCKETS; ++i)
+    {
+        Gems[i] = packet.GemGuids[i] ? _player->GetItemByGuid(packet.GemGuids[i]) : nullptr;
+        if (packet.GemGuids[i] && !Gems[i])
+            return;
     }
 
     bool SocketBonusActivated = itemTarget->GemsFitSockets();    //save state of socketbonus

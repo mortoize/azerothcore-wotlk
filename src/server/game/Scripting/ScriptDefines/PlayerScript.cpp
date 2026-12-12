@@ -717,6 +717,12 @@ void ScriptMgr::OnPlayerApplyAmmoBonuses(Player* player, ItemTemplate const* pro
     CALL_ENABLED_HOOKS(PlayerScript, PLAYERHOOK_ON_APPLY_AMMO_BONUSES, script->OnPlayerApplyAmmoBonuses(player, proto, currentAmmoDPS));
 }
 
+bool ScriptMgr::OnPlayerCanSocketGems(Player* player, Item const* target)
+{
+    CALL_ENABLED_BOOLEAN_HOOKS(PlayerScript, PLAYERHOOK_CAN_SOCKET_GEMS,
+        !script->OnPlayerCanSocketGems(player, target));
+}
+
 bool ScriptMgr::OnPlayerCanEquipItem(Player* player, uint8 slot, uint16& dest, Item* pItem, bool swap, bool not_loading)
 {
     CALL_ENABLED_BOOLEAN_HOOKS(PlayerScript, PLAYERHOOK_CAN_EQUIP_ITEM, !script->OnPlayerCanEquipItem(player, slot, dest, pItem, swap, not_loading));

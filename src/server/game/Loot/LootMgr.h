@@ -24,6 +24,7 @@
 #include "ObjectGuid.h"
 #include "RefMgr.h"
 #include "SharedDefines.h"
+#include <functional>
 #include <list>
 #include <map>
 #include <unordered_map>
@@ -250,6 +251,11 @@ public:
     void CheckLootRefs(LootStore const& lootstore, uint32 Id, LootIdSet* ref_set) const;
     bool addConditionItem(Condition* cond);
     [[nodiscard]] bool isReference(uint32 id) const;
+
+    // Visits direct and grouped definitions without rolling loot or expanding references.
+    // Use after loot loading on the world thread; callbacks must not mutate/reload the store.
+    // References passed to the callback remain owned by the template and expire on reload.
+    void ForEachEntry(std::function<void(LootStoreItem const&)> const& visitor) const;
 
 private:
     LootStoreItemList Entries;                          // not grouped only

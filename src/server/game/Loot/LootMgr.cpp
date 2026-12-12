@@ -1549,6 +1549,27 @@ void LootTemplate::AddEntry(LootStoreItem* item)
         Entries.push_back(item);
 }
 
+void LootTemplate::ForEachEntry(std::function<void(LootStoreItem const&)> const& visitor) const
+{
+    if (!visitor)
+        return;
+
+    for (LootStoreItem const* item : Entries)
+        visitor(*item);
+
+    for (LootGroup* group : Groups)
+    {
+        if (!group)
+            continue;
+
+        for (LootStoreItem const* item : *group->GetExplicitlyChancedItemList())
+            visitor(*item);
+
+        for (LootStoreItem const* item : *group->GetEqualChancedItemList())
+            visitor(*item);
+    }
+}
+
 void LootTemplate::CopyConditions(ConditionList conditions)
 {
     for (LootStoreItemList::iterator i = Entries.begin(); i != Entries.end(); ++i)
