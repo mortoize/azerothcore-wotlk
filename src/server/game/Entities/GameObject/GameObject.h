@@ -19,6 +19,7 @@
 #define AZEROTHCORE_GAMEOBJECT_H
 
 #include "Common.h"
+#include "DatabaseEnvFwd.h"
 #include "G3D/Quat.h"
 #include "GameObjectData.h"
 #include "LootMgr.h"
@@ -160,7 +161,10 @@ public:
     [[nodiscard]] std::string const& GetNameForLocaleIdx(LocaleConstant locale_idx) const override;
 
     void SaveToDB(bool saveAddon = false);
-    void SaveToDB(uint32 mapid, uint8 spawnMask, uint32 phaseMask, bool saveAddon = false);
+    // With a caller-owned transaction, append only; caller must commit before publishing the spawn.
+    // Loaded spawn data is updated immediately and must be removed by the caller if commit fails.
+    void SaveToDB(uint32 mapid, uint8 spawnMask, uint32 phaseMask, bool saveAddon = false,
+        WorldDatabaseTransaction transaction = nullptr);
     virtual bool LoadFromDB(ObjectGuid::LowType guid, Map* map) { return LoadGameObjectFromDB(guid, map, false); }
     virtual bool LoadGameObjectFromDB(ObjectGuid::LowType guid, Map* map, bool addToMap = true);
     [[nodiscard]] bool IsRespawnCompatibilityMode() const { return _respawnCompatibilityMode; }
