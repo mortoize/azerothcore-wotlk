@@ -1149,7 +1149,8 @@ void GameObject::SaveToDB(bool saveAddon /*= false*/)
     SaveToDB(GetMapId(), data->spawnMask, data->phaseMask, saveAddon);
 }
 
-void GameObject::SaveToDB(uint32 mapid, uint8 spawnMask, uint32 phaseMask, bool saveAddon /*= false*/)
+void GameObject::SaveToDB(uint32 mapid, uint8 spawnMask, uint32 phaseMask, bool saveAddon /*= false*/,
+    WorldDatabaseTransaction transaction /*= nullptr*/)
 {
     GameObjectTemplate const* goI = GetGOInfo();
 
@@ -1177,7 +1178,7 @@ void GameObject::SaveToDB(uint32 mapid, uint8 spawnMask, uint32 phaseMask, bool 
     data.artKit = GetGoArtKit();
 
     // Update in DB
-    WorldDatabaseTransaction trans = WorldDatabase.BeginTransaction();
+    WorldDatabaseTransaction trans = transaction ? transaction : WorldDatabase.BeginTransaction();
 
     uint8 index = 0;
 
@@ -1212,7 +1213,8 @@ void GameObject::SaveToDB(uint32 mapid, uint8 spawnMask, uint32 phaseMask, bool 
         trans->Append(stmt);
     }
 
-    WorldDatabase.CommitTransaction(trans);
+    if (!transaction)
+        WorldDatabase.CommitTransaction(trans);
     sScriptMgr->OnGameObjectSaveToDB(this);
 }
 
