@@ -16,6 +16,7 @@
  */
 
 #include "Chat.h"
+#include "CommandReplyFormatting.h"
 #include "AccountMgr.h"
 #include "CellImpl.h"
 #include "Common.h"
@@ -54,7 +55,7 @@ std::shared_ptr<CommandReply> ChatHandler::DeferReply()
         WorldSession* session = sWorldSessionMgr->FindSession(accountId);
         if (session && session->GetSessionEpoch() == sessionEpoch && session->GetPlayer()
             && session->GetPlayer()->GetGUID() == playerGuid)
-            for (auto const& line : CommandReply::ClientLines(result))
+            for (auto const& line : CommandReplyFormatting::ClientLines(result))
                 ChatHandler(session).SendSysMessage(line);
     });
 }

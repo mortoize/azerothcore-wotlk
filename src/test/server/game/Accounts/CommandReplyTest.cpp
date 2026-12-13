@@ -17,6 +17,7 @@
  */
 
 #include "Chat.h"
+#include "CommandReplyFormatting.h"
 #include "CommandReply.h"
 #include "gtest/gtest.h"
 
@@ -54,9 +55,9 @@ TEST(CommandReplyTest, LegacyNullSessionHasNoAuthorityAndDefersSafely)
 TEST(CommandReplyTest, ClientLinesPreserveUtf8AndRespectByteLimit)
 {
     std::string prefix(239, 'a');
-    EXPECT_EQ((std::vector<std::string>{prefix, "őXYZ", "next"}), CommandReply::ClientLines(prefix + "őXYZ\nnext"));
+    EXPECT_EQ((std::vector<std::string>{prefix, "őXYZ", "next"}), CommandReplyFormatting::ClientLines(prefix + "őXYZ\nnext"));
     EXPECT_EQ((std::vector<std::string>{std::string(240, 'b'), "c"}),
-              CommandReply::ClientLines(std::string(240, 'b') + "c"));
-    EXPECT_EQ((std::vector<std::string>{"", "line"}), CommandReply::ClientLines("\nline\n"));
-    EXPECT_TRUE(CommandReply::ClientLines("").empty());
+              CommandReplyFormatting::ClientLines(std::string(240, 'b') + "c"));
+    EXPECT_EQ((std::vector<std::string>{"", "line"}), CommandReplyFormatting::ClientLines("\nline\n"));
+    EXPECT_TRUE(CommandReplyFormatting::ClientLines("").empty());
 }
