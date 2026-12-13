@@ -22,6 +22,7 @@
 #include "CliRunnable.h"
 #include "Config.h"
 #include "ObjectMgr.h"
+#include "Realm.h"
 #include "World.h"
 #include <fmt/core.h>
 
@@ -228,7 +229,8 @@ void CliThread()
             }
 
             fflush(stdout);
-            sWorld->QueueCliCommand(new CliCommandHolder(nullptr, command.c_str(), &utf8print, &commandFinished));
+            sWorld->QueueCliCommand(new CliCommandHolder(nullptr, command.c_str(), &utf8print, &commandFinished,
+                {CommandSource::Console, 0, realm.Id.Realm, SEC_CONSOLE}));
 #if AC_PLATFORM != AC_PLATFORM_WINDOWS
             add_history(command.c_str());
 #endif

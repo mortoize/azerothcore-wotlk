@@ -1595,7 +1595,7 @@ public:
     /*********************************************************/
 
     void SaveToDB(bool create, bool logout);
-    void SaveToDB(CharacterDatabaseTransaction trans, bool create, bool logout);
+    void SaveToDB(CharacterDatabaseTransaction trans, bool create, bool logout, bool includePet = false);
     void SaveInventoryAndGoldToDB(CharacterDatabaseTransaction trans);                    // fast save function for item/money cheating preventing
     void SaveGoldToDB(CharacterDatabaseTransaction trans);
     void _SaveSkills(CharacterDatabaseTransaction trans);

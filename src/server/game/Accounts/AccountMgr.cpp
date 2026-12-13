@@ -16,6 +16,7 @@
  */
 
 #include "AccountMgr.h"
+#include "FeatureAccessMgr.h"
 #include "Common.h"
 #include "DatabaseEnv.h"
 #include "Log.h"
@@ -175,7 +176,7 @@ AccountOpResult AccountMgr::DeleteAccount(uint32 accountId)
     loginStmt->SetData(0, accountId);
     trans->Append(loginStmt);
 
-    LoginDatabase.CommitTransaction(trans);
+    FeatureAccessMgr::Instance().Commit(accountId, trans);
 
     return AOR_OK;
 }
@@ -199,18 +200,20 @@ AccountOpResult AccountMgr::ChangeUsername(uint32 accountId, std::string newUser
     Utf8ToUpperOnlyLatin(newUsername);
     Utf8ToUpperOnlyLatin(newPassword);
 
+    auto transaction = LoginDatabase.BeginTransaction();
     stmt = LoginDatabase.GetPreparedStatement(LOGIN_UPD_USERNAME);
     stmt->SetData(0, newUsername);
     stmt->SetData(1, accountId);
-    LoginDatabase.Execute(stmt);
+    transaction->Append(stmt);
 
     auto [salt, verifier] = Acore::Crypto::SRP6::MakeRegistrationData(newUsername, newPassword);
     stmt = LoginDatabase.GetPreparedStatement(LOGIN_UPD_LOGON);
     stmt->SetData(0, salt);
     stmt->SetData(1, verifier);
     stmt->SetData(2, accountId);
-    LoginDatabase.Execute(stmt);
+    transaction->Append(stmt);
 
+    FeatureAccessMgr::Instance().Commit(accountId, transaction);
     return AOR_OK;
 }
 
@@ -394,7 +397,7 @@ void AccountMgr::UpdateAccountAccess(rbac::RBACData* rbac, uint32 accountId, uin
         trans->Append(stmt);
     }
 
-    LoginDatabase.CommitTransaction(trans);
+    FeatureAccessMgr::Instance().Commit(accountId, trans);
 }
 
 void AccountMgr::LoadRBAC()

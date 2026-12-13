@@ -19,6 +19,9 @@
 #define AZEROTHCORE_CHAT_H
 
 #include "ChatCommand.h"
+#include "CommandExecutionContext.h"
+#include "CommandReply.h"
+#include <memory>
 #include "Player.h"
 #include "SharedDefines.h"
 #include "WorldSession.h"
@@ -237,12 +240,16 @@ public:
     bool HasSentErrorMessage() const { return sentErrorMessage; }
     void SetSentErrorMessage(bool val) { sentErrorMessage = val; }
 
+    virtual CommandExecutionContext GetExecutionContext() const;
+    virtual std::shared_ptr<CommandReply> DeferReply();
+    bool IsReplyDeferred() const { return _replyDeferred; }
     bool IsConsole() const { return (m_session == nullptr); }
     Player* GetPlayer() const;
     WorldSession* GetSession() { return m_session; }
     bool IsAvailable(uint32 securityLevel) const;
     bool HasPermission(uint32 permissionId) const;
 protected:
+    bool _replyDeferred = false;
     explicit ChatHandler() : m_session(nullptr), sentErrorMessage(false) {}      // for CLI subclass
 
 private:
@@ -256,7 +263,15 @@ class AC_GAME_API CliHandler : public ChatHandler
 {
 public:
     using Print = void(void*, std::string_view);
-    explicit CliHandler(void* callbackArg, Print* zprint) : m_callbackArg(callbackArg), m_print(zprint) { }
+    using Finished = void(*)(void*, bool);
+    explicit CliHandler(void* callbackArg, Print* zprint, CommandExecutionContext context = {},
+        Finished finished = nullptr, std::shared_ptr<void> owner = {})
+        : m_callbackArg(callbackArg), m_print(zprint), _executionContext(context),
+          _finished(finished), _replyOwner(std::move(owner)) { }
+
+    std::shared_ptr<CommandReply> DeferReply() override;
+
+    CommandExecutionContext GetExecutionContext() const override { return _executionContext; }
 
     // overwrite functions
     std::string GetAcoreString(uint32 entry) const override;
@@ -274,6 +289,9 @@ public:
 private:
     void* m_callbackArg;
     Print* m_print;
+    CommandExecutionContext _executionContext;
+    Finished _finished;
+    std::shared_ptr<void> _replyOwner;
 };
 
 class AC_GAME_API AddonChannelCommandHandler : public ChatHandler

@@ -433,6 +433,19 @@ int MySQLConnection::ExecuteTransactionAttempt(std::shared_ptr<TransactionBase> 
     {
         switch (data.type)
         {
+            case SQL_ELEMENT_GUARD:
+            {
+                PreparedStatementBase* statement = std::get<PreparedStatementBase*>(data.element);
+                std::unique_ptr<PreparedResultSet> result(Query(statement));
+                if (!result || !result->GetRowCount())
+                {
+                    if (m_lostTransactionError) return AbortTransaction(queries.size(), lostBeforeCommit);
+                    RollbackTransaction(); m_inTransaction = false;
+                    // A business precondition failed; no statement following the guard has run.
+                    return -2;
+                }
+                break;
+            }
             case SQL_ELEMENT_PREPARED:
             {
                 PreparedStatementBase* stmt = nullptr;

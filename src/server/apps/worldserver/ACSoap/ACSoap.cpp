@@ -18,6 +18,7 @@
 #include "ACSoap.h"
 #include "AccountMgr.h"
 #include "Log.h"
+#include "Realm.h"
 #include "World.h"
 #include "soapStub.h"
 #include <chrono>
@@ -126,7 +127,8 @@ int ns1__executeCommand(soap* soap, char* command, char** result)
     connection->m_self = connection;
 
     // commands are executed in the world thread. We have to wait for them to be completed
-    sWorld->QueueCliCommand(new CliCommandHolder(connection.get(), command, &SOAPCommand::print, &SOAPCommand::commandFinished));
+    sWorld->QueueCliCommand(new CliCommandHolder(connection.get(), command, &SOAPCommand::print, &SOAPCommand::commandFinished,
+        {CommandSource::Soap, accountId, realm.Id.Realm, static_cast<uint8>(AccountMgr::GetSecurity(accountId, realm.Id.Realm))}, connection));
 
     // Wait for the command to finish, but bail on shutdown: ProcessCliCommands() (which fulfils
     // the promise) stops once the world loop exits, so an unbounded wait here would deadlock.

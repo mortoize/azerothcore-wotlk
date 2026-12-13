@@ -28,6 +28,7 @@
 #include "CliRunnable.h"
 #include "Common.h"
 #include "Config.h"
+#include "FeatureAccessMgr.h"
 #include "DatabaseEnv.h"
 #include "DatabaseLoader.h"
 #include "GitRevision.h"
@@ -426,6 +427,7 @@ int main(int argc, char** argv)
     sLog->SetSynchronous();
 
     sScriptMgr->OnShutdown();
+    FeatureAccessMgr::Instance().Shutdown();
 
     // set server offline
     if (!sConfigMgr->GetOption<bool>("Network.UseSocketActivation", false))

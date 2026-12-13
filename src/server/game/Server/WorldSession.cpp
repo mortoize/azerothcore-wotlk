@@ -21,6 +21,8 @@
 
 #include "TC9Sidecar.h"
 #include "WorldSession.h"
+#include "FeatureAccessMgr.h"
+#include <atomic>
 #include "AccountMgr.h"
 #include "BattlegroundMgr.h"
 #include "BanMgr.h"
@@ -109,6 +111,12 @@ bool WorldSessionFilter::Process(WorldPacket* packet)
 }
 
 /// WorldSession constructor
+static uint64 NextSessionEpoch()
+{
+    static std::atomic<uint64> nextEpoch{0};
+    return ++nextEpoch;
+}
+
 WorldSession::WorldSession(uint32 id, std::string&& name, uint32 accountFlags, std::shared_ptr<WorldSocket> sock, AccountTypes sec, uint8 expansion,
     time_t mute_time, LocaleConstant locale, uint32 recruiter, bool isARecruiter, bool skipQueue, uint32 TotalTime) :
     m_muteTime(mute_time),
@@ -149,6 +157,8 @@ WorldSession::WorldSession(uint32 id, std::string&& name, uint32 accountFlags, s
     _orderCounter(0),
     _headless(!sock)
 {
+    _sessionEpoch = NextSessionEpoch();
+
     memset(m_Tutorials, 0, sizeof(m_Tutorials));
 
     _offlineTime = 0;
@@ -170,6 +180,7 @@ WorldSession::WorldSession(uint32 id, std::string&& name, uint32 accountFlags, s
 /// WorldSession destructor
 WorldSession::~WorldSession()
 {
+    FinalizeTrackedLogout();
     if (_mailLoginTicket)
         _mailLoginTicket->Cancel();
 
@@ -688,8 +699,36 @@ void WorldSession::SendPlayTimeWarning(PlayTimeFlag flag, int32 playTimeRemainin
 }
 
 /// %Log the player out
+bool WorldSession::PrepareTrackedLogout(CharacterDatabaseTransaction transaction)
+{
+    if (!_player || !transaction || _sessionOrigin != SessionOrigin::Headless || m_playerLogout)
+        return false;
+
+    _trackedLogoutTransaction = std::move(transaction);
+    LogoutPlayer(true);
+    _trackedLogoutTransaction.reset();
+    return _trackedLogoutPrepared;
+}
+
+void WorldSession::FinalizeTrackedLogout()
+{
+    if (!_trackedLogoutPrepared)
+        return;
+
+    delete _player;
+    SetPlayer(nullptr);
+    _trackedLogoutPrepared = false;
+    m_playerLogout = false;
+    m_playerSave = false;
+    m_playerRecentlyLogout = true;
+    SetLogoutStartTime(0);
+}
+
 void WorldSession::LogoutPlayer(bool save, bool redirecting)
 {
+    if (_trackedLogoutPrepared)
+        return;
+
     // finish pending transfers before starting the logout
     while (_player && _player->IsBeingTeleportedFar())
         HandleMoveWorldportAck();
@@ -812,7 +851,8 @@ void WorldSession::LogoutPlayer(bool save, bool redirecting)
                 _player->SetUInt32Value(PLAYER_FIELD_BUYBACK_PRICE_1 + eslot, 0);
                 _player->SetUInt32Value(PLAYER_FIELD_BUYBACK_TIMESTAMP_1 + eslot, 0);
             }
-            _player->SaveToDB(false, true);
+            if (!_trackedLogoutTransaction)
+                _player->SaveToDB(false, true);
         }
 
         ///- Leave all channels before player delete...
@@ -853,11 +893,23 @@ void WorldSession::LogoutPlayer(bool save, bool redirecting)
         // the player may not be in the world when logging out
         // e.g if he got disconnected during a transfer to another map
         // calls to GetMap in this case may cause crashes
+        if (_trackedLogoutTransaction)
+        {
+            while (_player->IsBeingTeleportedFar()) HandleMoveWorldportAck();
+            _player->SaveToDB(_trackedLogoutTransaction, false, true, true);
+        }
         _player->CleanupsBeforeDelete();
         if (Map* _map = _player->FindMap())
         {
-            _map->RemovePlayerFromMap(_player, true);
+            _map->RemovePlayerFromMap(_player, !_trackedLogoutTransaction);
             _map->AfterPlayerUnlinkFromMap();
+        }
+
+        if (_trackedLogoutTransaction)
+        {
+            // Detached from maps and ObjectAccessor; retained exclusively by the owning coordinator.
+            _trackedLogoutPrepared = true;
+            return;
         }
 
         SetPlayer(nullptr); // pointer already deleted
@@ -1411,6 +1463,9 @@ void WorldSession::SendAddonsInfo()
 
 void WorldSession::SetPlayer(Player* player)
 {
+    if (_player != player)
+        _sessionEpoch = NextSessionEpoch();
+
     _player = player;
 
     // set m_GUID that can be used while player loggined and later until m_playerRecentlyLogout not reset
@@ -1720,8 +1775,17 @@ bool WorldSession::HasPermission(uint32 permission)
     return hasPermission;
 }
 
+void WorldSession::SetSecurity(AccountTypes security)
+{
+    _security = security;
+    FeatureAccessMgr::Instance().Invalidate(GetAccountId());
+}
+
 void WorldSession::InvalidateRBACData()
 {
+    if (!_RBACData)
+        return;
+
     LOG_DEBUG("rbac", "WorldSession::InvalidateRBACData [AccountId: {}, Name: {}, realmId: {}]",
                    _RBACData->GetId(), _RBACData->GetName(), realm.Id.Realm);
     delete _RBACData;

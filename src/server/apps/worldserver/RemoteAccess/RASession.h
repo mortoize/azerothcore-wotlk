@@ -52,6 +52,7 @@ private:
     boost::asio::streambuf _readBuffer;
     boost::asio::streambuf _writeBuffer;
     std::promise<void>* _commandExecuting;
+    uint32 _accountId = 0;
 
     static Acore::Net::IpAllowList _allowList;
 };

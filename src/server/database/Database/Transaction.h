@@ -18,13 +18,14 @@
 #ifndef _TRANSACTION_H
 #define _TRANSACTION_H
 
+#include <functional>
+#include <mutex>
+#include <vector>
+
 #include "DatabaseEnvFwd.h"
 #include "Define.h"
 #include "SQLOperation.h"
 #include "StringFormat.h"
-#include <functional>
-#include <mutex>
-#include <vector>
 
 /*! Transactions, high level class. */
 class AC_DATABASE_API TransactionBase
@@ -37,12 +38,12 @@ class AC_DATABASE_API TransactionBase
     friend class DatabaseWorkerPool;
 
 public:
-    TransactionBase()  = default;
+    TransactionBase() = default;
     virtual ~TransactionBase() { Cleanup(); }
 
     void Append(std::string_view sql);
 
-    template<typename... Args>
+    template <typename... Args>
     void Append(std::string_view sql, Args&&... args)
     {
         Append(Acore::StringFormat(sql, std::forward<Args>(args)...));
@@ -52,23 +53,32 @@ public:
 
 protected:
     void AppendPreparedStatement(PreparedStatementBase* statement);
+    void AppendPreparedGuard(PreparedStatementBase* statement);
     void Cleanup();
+    void CopyTo(TransactionBase& destination) const;
     std::vector<SQLElementData> m_queries;
 
 private:
     bool _cleanedUp{false};
 };
 
-template<typename T>
+template <typename T>
 class Transaction : public TransactionBase
 {
 public:
     using TransactionBase::Append;
 
-    void Append(PreparedStatement<T>* statement)
+    std::shared_ptr<Transaction<T>> Clone() const
     {
-        AppendPreparedStatement(statement);
+        auto copy = std::make_shared<Transaction<T>>();
+        CopyTo(*copy);
+        return copy;
     }
+
+    // A prepared SELECT ... FOR UPDATE must return a row, otherwise the entire transaction rolls back.
+    void AppendGuard(PreparedStatement<T>* statement) { AppendPreparedGuard(statement); }
+
+    void Append(PreparedStatement<T>* statement) { AppendPreparedStatement(statement); }
 };
 
 /*! Low level class*/
@@ -81,7 +91,7 @@ class AC_DATABASE_API TransactionTask : public SQLOperation
     friend class TransactionCallback;
 
 public:
-    TransactionTask(std::shared_ptr<TransactionBase> trans) : m_trans(std::move(trans)) { }
+    TransactionTask(std::shared_ptr<TransactionBase> trans) : m_trans(std::move(trans)) {}
     ~TransactionTask() override = default;
 
 protected:
@@ -96,7 +106,7 @@ protected:
 class AC_DATABASE_API TransactionWithResultTask : public TransactionTask
 {
 public:
-    TransactionWithResultTask(std::shared_ptr<TransactionBase> trans) : TransactionTask(trans) { }
+    TransactionWithResultTask(std::shared_ptr<TransactionBase> trans) : TransactionTask(trans) {}
 
     TransactionFuture GetFuture() { return m_result.get_future(); }
 
@@ -109,15 +119,12 @@ protected:
 class AC_DATABASE_API TransactionCallback
 {
 public:
-    TransactionCallback(TransactionFuture&& future) : m_future(std::move(future)) { }
+    TransactionCallback(TransactionFuture&& future) : m_future(std::move(future)) {}
     TransactionCallback(TransactionCallback&&) = default;
 
     TransactionCallback& operator=(TransactionCallback&&) = default;
 
-    void AfterComplete(std::function<void(bool)> callback) &
-    {
-        m_callback = std::move(callback);
-    }
+    void AfterComplete(std::function<void(bool)> callback) & { m_callback = std::move(callback); }
 
     bool InvokeIfReady();
 

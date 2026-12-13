@@ -25,6 +25,7 @@
 #include "QueryResult.h"
 #include "SRP6.h"
 #include "Util.h"
+#include "Realm.h"
 #include "World.h"
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/read_until.hpp>
@@ -81,6 +82,7 @@ void RASession::Start()
         return;
     }
 
+    _accountId = AccountMgr::GetId(username);
     LOG_INFO("commands.ra", "User {} (IP: {}) authenticated correctly to RA", username, GetRemoteIpAddress());
 
     // Authentication successful, send the motd
@@ -205,7 +207,9 @@ bool RASession::ProcessCommand(std::string& command)
     delete _commandExecuting;
     _commandExecuting = new std::promise<void>();
 
-    CliCommandHolder* cmd = new CliCommandHolder(this, command.c_str(), &RASession::CommandPrint, &RASession::CommandFinished);
+    CliCommandHolder* cmd = new CliCommandHolder(this, command.c_str(), &RASession::CommandPrint, &RASession::CommandFinished,
+        {CommandSource::RemoteAccess, _accountId, realm.Id.Realm,
+            static_cast<uint8>(AccountMgr::GetSecurity(_accountId, realm.Id.Realm))}, shared_from_this());
     sWorld->QueueCliCommand(cmd);
 
     // Wait for the command to finish
