@@ -158,6 +158,11 @@ if (BUILD_TESTING AND BUILD_APPLICATION_WORLDSERVER)
         set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${UNIT_TEST_CXX_FLAGS}")
     endif()
 
+    if (MSVC)
+        # Match the core's DLL runtime instead of GoogleTest's static-runtime default.
+        set(gtest_force_shared_crt ON CACHE BOOL "Use the parent MSVC runtime for GoogleTest" FORCE)
+    endif()
+
     include(src/cmake/googletest.cmake)
     fetch_googletest(
             ${PROJECT_SOURCE_DIR}/src/cmake

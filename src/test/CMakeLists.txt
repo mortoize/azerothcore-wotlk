@@ -56,5 +56,12 @@ add_test(
         NAME
         unit
         COMMAND
-        ${CMAKE_BINARY_DIR}/src/test/unit_tests
+        $<TARGET_FILE:unit_tests>
 )
+
+if(WIN32 AND EXISTS "${MYSQL_LIBRARY}")
+    # Let Windows find the MySQL runtime beside the selected import library.
+    get_filename_component(MYSQL_RUNTIME_DIRECTORY "${MYSQL_LIBRARY}" DIRECTORY)
+    string(REPLACE ";" "\\;" UNIT_TEST_RUNTIME_PATH "${MYSQL_RUNTIME_DIRECTORY};$ENV{PATH}")
+    set_tests_properties(unit PROPERTIES ENVIRONMENT "PATH=${UNIT_TEST_RUNTIME_PATH}")
+endif()
