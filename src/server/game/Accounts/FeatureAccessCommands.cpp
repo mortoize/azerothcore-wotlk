@@ -155,6 +155,9 @@ struct FeatureAccessMgr::Impl::Command : std::enable_shared_from_this<Command>
                            ",\"status\":" + FeatureAccessMgr::Escape(status) +
                            ",\"accountId\":" + FeatureAccessMgr::Escape(std::to_string(fields[2].Get<uint32>())) +
                            ",\"request\":" + FeatureAccessMgr::Escape(fields[1].Get<std::string>()) +
+                           ",\"payload\":" + FeatureAccessMgr::Escape(fields[1].Get<std::string>()) +
+                           ",\"requestId\":" + FeatureAccessMgr::Escape(fields[8].Get<std::string>()) +
+                           ",\"action\":" + FeatureAccessMgr::Escape(fields[9].Get<std::string>()) +
                            ",\"createdAt\":" + FeatureAccessMgr::Escape(timestamp(fields[5].Get<std::string>())) +
                            ",\"updatedAt\":" + FeatureAccessMgr::Escape(timestamp(fields[6].Get<std::string>())) +
                            ",\"actor\":" + FeatureAccessMgr::Escape(fields[7].Get<std::string>()) +
