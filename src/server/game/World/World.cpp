@@ -20,6 +20,7 @@
 */
 
 #include "World.h"
+#include "FeatureAccessMgr.h"
 #include "AccountMgr.h"
 #include "AchievementMgr.h"
 #include "AddonMgr.h"
@@ -1350,6 +1351,7 @@ void World::Update(uint32 diff)
     {
         METRIC_TIMER("world_update_time", METRIC_TAG("type", "Process cli commands"));
         // And last, but not least handle the issued cli commands
+        FeatureAccessMgr::Instance().Update(diff);
         ProcessCliCommands();
     }
 
@@ -1731,9 +1733,9 @@ void World::ProcessCliCommands()
         LOG_DEBUG("server.worldserver", "CLI command under processing...");
         zprint = command->m_print;
         callbackArg = command->m_callbackArg;
-        CliHandler handler(callbackArg, zprint);
+        CliHandler handler(callbackArg, zprint, command->Context, command->m_commandFinished, command->Owner);
         handler.ParseCommands(command->m_command);
-        if (command->m_commandFinished)
+        if (command->m_commandFinished && !handler.IsReplyDeferred())
             command->m_commandFinished(callbackArg, !handler.HasSentErrorMessage());
         delete command;
     }
@@ -1915,6 +1917,7 @@ void World::ResetEventSeasonalQuests(uint16 event_id)
 
 void World::ReloadRBAC()
 {
+    FeatureAccessMgr::Instance().InvalidateAll();
     // Passive reload, we mark the data as invalidated and next time a permission is checked it will be reloaded
     LOG_INFO("rbac", "World::ReloadRBAC()");
     WorldSessionMgr::SessionMap const& sessionMap = sWorldSessionMgr->GetAllSessions();
@@ -2012,8 +2015,10 @@ uint32 World::GetNextWhoListUpdateDelaySecs()
     return uint32(std::ceil(t / 1000.0f));
 }
 
-CliCommandHolder::CliCommandHolder(void* callbackArg, char const* command, Print zprint, CommandFinished commandFinished)
-    : m_callbackArg(callbackArg), m_command(strdup(command)), m_print(zprint), m_commandFinished(commandFinished)
+CliCommandHolder::CliCommandHolder(void* callbackArg, char const* command, Print zprint, CommandFinished commandFinished,
+    CommandExecutionContext context, std::shared_ptr<void> owner)
+    : m_callbackArg(callbackArg), m_command(strdup(command)), m_print(zprint), m_commandFinished(commandFinished),
+      Context(context), Owner(std::move(owner))
 {
 }
 

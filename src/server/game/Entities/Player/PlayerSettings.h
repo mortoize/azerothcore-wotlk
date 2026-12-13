@@ -59,6 +59,10 @@ typedef std::map<std::string, PlayerSettingVector> PlayerSettingMap;
 // Standalone API: update a player's setting directly on DB by GUID (low part) without requiring a Player instance
 namespace PlayerSettingsStore
 {
+    // Opt-in essential module state is loaded/saved even when optional user settings are disabled.
+    AC_GAME_API void RegisterPersistentSource(std::string source);
+    AC_GAME_API bool IsPersistentSource(std::string const& source);
+
     // Update a single setting value for any player by GUID (works for online or offline players).
     // This reads the existing "source" row from character_settings, adjusts the index, and REPLACE's it back.
     void UpdateSetting(ObjectGuid::LowType playerLowGuid, std::string const& source, uint32 index, uint32 value);

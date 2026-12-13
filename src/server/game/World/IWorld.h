@@ -19,12 +19,14 @@
 #define AZEROTHCORE_IWORLD_H
 
 #include "AsyncCallbackProcessor.h"
+#include "CommandExecutionContext.h"
 #include "Common.h"
 #include "Duration.h"
 #include "ObjectGuid.h"
 #include "Optional.h"
 #include "SharedDefines.h"
 #include "WorldConfig.h"
+#include <memory>
 #include <unordered_map>
 
 class WorldPacket;
@@ -41,8 +43,11 @@ struct AC_GAME_API CliCommandHolder
     char* m_command;
     Print m_print;
     CommandFinished m_commandFinished;
+    CommandExecutionContext Context;
+    std::shared_ptr<void> Owner;
 
-    CliCommandHolder(void* callbackArg, char const* command, Print zprint, CommandFinished commandFinished);
+    CliCommandHolder(void* callbackArg, char const* command, Print zprint, CommandFinished commandFinished,
+        CommandExecutionContext context = {}, std::shared_ptr<void> owner = {});
     ~CliCommandHolder();
 
 private:

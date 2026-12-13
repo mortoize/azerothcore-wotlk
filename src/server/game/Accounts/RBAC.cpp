@@ -16,6 +16,7 @@
  */
 
 #include "RBAC.h"
+#include "FeatureAccessMgr.h"
 #include "AccountMgr.h"
 #include "DatabaseEnv.h"
 #include "Log.h"
@@ -136,7 +137,9 @@ void RBACData::SavePermission(uint32 permission, bool granted, int32 realmId)
     stmt->SetData(1, permission);
     stmt->SetData(2, granted);
     stmt->SetData(3, realmId);
-    LoginDatabase.Execute(stmt);
+    auto transaction = LoginDatabase.BeginTransaction();
+    transaction->Append(stmt);
+    FeatureAccessMgr::Instance().Commit(GetId(), transaction);
 }
 
 RBACCommandResult RBACData::RevokePermission(uint32 permissionId, int32 realmId /* = 0*/)
@@ -161,7 +164,9 @@ RBACCommandResult RBACData::RevokePermission(uint32 permissionId, int32 realmId 
         stmt->SetData(0, GetId());
         stmt->SetData(1, permissionId);
         stmt->SetData(2, realmId);
-        LoginDatabase.Execute(stmt);
+        auto transaction = LoginDatabase.BeginTransaction();
+        transaction->Append(stmt);
+        FeatureAccessMgr::Instance().Commit(GetId(), transaction);
 
         CalculateNewPermissions();
     }

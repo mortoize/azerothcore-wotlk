@@ -500,7 +500,7 @@ bool Pet::LoadPetFromDB(Player* owner, uint32 petEntry, uint32 petnumber, bool c
     return true;
 }
 
-void Pet::SavePetToDB(PetSaveMode mode)
+void Pet::SavePetToDB(PetSaveMode mode, CharacterDatabaseTransaction transaction)
 {
     // not save not player pets
     if (!GetOwnerGUID().IsPlayer())
@@ -510,6 +510,8 @@ void Pet::SavePetToDB(PetSaveMode mode)
     Player* owner = GetOwner()->ToPlayer();
     if (!owner || !GetEntry() || !isControlled())
         return;
+
+    CharacterDatabaseTransaction const tracked = transaction ? transaction : owner->GetSession()->GetLogoutTransaction();
 
     // Spells and auras are not loaded yet and saving them would wipe the stored ones,
     // but the caller still updates the pet stable, so a slot change or deletion must reach the DB.
@@ -523,7 +525,8 @@ void Pet::SavePetToDB(PetSaveMode mode)
             stmt->SetData(0, uint8(mode));
             stmt->SetData(1, GetOwnerGUID().GetCounter());
             stmt->SetData(2, m_charmInfo->GetPetNumber());
-            CharacterDatabase.Execute(stmt);
+            if (tracked) tracked->Append(stmt);
+            else CharacterDatabase.Execute(stmt);
         }
 
         return;
@@ -544,7 +547,7 @@ void Pet::SavePetToDB(PetSaveMode mode)
     uint32 curhealth = GetHealth();
     uint32 curmana = GetPower(POWER_MANA);
 
-    CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+    CharacterDatabaseTransaction trans = tracked ? tracked : CharacterDatabase.BeginTransaction();
     // save auras before possibly removing them
     _SaveAuras(trans);
 
@@ -554,13 +557,14 @@ void Pet::SavePetToDB(PetSaveMode mode)
 
     _SaveSpells(trans);
     GetSpellHistory()->SaveToDB<Pet>(trans);
-    CharacterDatabase.CommitTransaction(trans);
+    if (!tracked)
+        CharacterDatabase.CommitTransaction(trans);
 
     // current/stable/not_in_slot
     if (mode >= PET_SAVE_AS_CURRENT)
     {
         ObjectGuid::LowType ownerLowGUID = GetOwnerGUID().GetCounter();
-        trans = CharacterDatabase.BeginTransaction();
+        trans = tracked ? tracked : CharacterDatabase.BeginTransaction();
         // remove current data
 
         CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_CHAR_PET_BY_ID);
@@ -615,7 +619,8 @@ void Pet::SavePetToDB(PetSaveMode mode)
         stmt->SetData(16, actionBar);
 
         trans->Append(stmt);
-        CharacterDatabase.CommitTransaction(trans);
+        if (!tracked)
+            CharacterDatabase.CommitTransaction(trans);
     }
     // delete
     else

@@ -22,6 +22,7 @@
 #include "Duration.h"
 #include "SQLOperation.h"
 #include <future>
+#include <memory>
 #include <tuple>
 #include <variant>
 #include <vector>
@@ -118,6 +119,14 @@ public:
     inline void SetArguments(Args&&... args)
     {
         SetDataTuple(std::make_tuple(std::forward<Args>(args)...));
+    }
+
+    // Own an independent copy of the bound values for a retryable immutable batch.
+    std::unique_ptr<PreparedStatementBase> Clone() const
+    {
+        auto copy = std::make_unique<PreparedStatementBase>(m_index, statement_data.size());
+        copy->statement_data = statement_data;
+        return copy;
     }
 
     [[nodiscard]] uint32 GetIndex() const { return m_index; }

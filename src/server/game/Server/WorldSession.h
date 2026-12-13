@@ -351,6 +351,13 @@ public:
 
 //class used to filer only thread-unsafe packets from queue
 //in order to update only be used in World::UpdateSessions()
+enum class SessionOrigin : uint8
+{
+    Unknown,
+    HumanClient,
+    Headless
+};
+
 class WorldSessionFilter : public PacketFilter
 {
 public:
@@ -492,6 +499,9 @@ public:
     void SendAuthResponse(uint8 code, bool shortForm, uint32 queuePos = 0);
     void SendClientCacheVersion(uint32 version);
 
+    SessionOrigin GetSessionOrigin() const { return _sessionOrigin; }
+    void SetSessionOrigin(SessionOrigin origin) { _sessionOrigin = origin; }
+    uint64 GetSessionEpoch() const { return _sessionEpoch; }
     AccountTypes GetSecurity() const { return _security; }
     bool CanSkipQueue() const { return _skipQueue; }
 
@@ -513,7 +523,7 @@ public:
     void SetCurrentVendor(uint32 vendorEntry) { m_currentVendorEntry = vendorEntry; }
 
     ObjectGuid::LowType GetGuidLow() const;
-    void SetSecurity(AccountTypes security) { _security = security; }
+    void SetSecurity(AccountTypes security);
     std::string const& GetRemoteAddress() { return m_Address; }
     void SetPlayer(Player* player);
     uint8 Expansion() const { return m_expansion; }
@@ -553,6 +563,11 @@ public:
     }
 
     void LogoutPlayer(bool save, bool redirecting = false);
+    // Opt-in headless lifecycle: caller owns the session and commits the returned batch before finalizing.
+    bool PrepareTrackedLogout(CharacterDatabaseTransaction transaction);
+    void FinalizeTrackedLogout();
+    bool IsTrackedLogoutPrepared() const { return _trackedLogoutPrepared; }
+    CharacterDatabaseTransaction GetLogoutTransaction() const { return _trackedLogoutTransaction; }
     void KickPlayer(bool setKicked = true) { return this->KickPlayer("Unknown reason", setKicked); }
     void KickPlayer(std::string const& reason, bool setKicked = true);
 
@@ -1299,6 +1314,10 @@ private:
     std::string m_Address;
 
     AccountTypes _security;
+    CharacterDatabaseTransaction _trackedLogoutTransaction;
+    bool _trackedLogoutPrepared = false;
+    SessionOrigin _sessionOrigin = SessionOrigin::Unknown;
+    uint64 _sessionEpoch = 0;
     bool _skipQueue;
     uint32 _accountId;
     rbac::RBACData* _RBACData;

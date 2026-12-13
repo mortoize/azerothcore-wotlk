@@ -16,6 +16,7 @@
  */
 
 #include "Chat.h"
+#include "CommandReplyFormatting.h"
 #include "AccountMgr.h"
 #include "CellImpl.h"
 #include "Common.h"
@@ -33,6 +34,46 @@
 #include "WorldSession.h"
 #include "WorldSessionMgr.h"
 #include <boost/algorithm/string/replace.hpp>
+
+CommandExecutionContext ChatHandler::GetExecutionContext() const
+{
+    return m_session && m_session->GetSessionOrigin() == SessionOrigin::HumanClient
+        ? CommandExecutionContext{CommandSource::Ingame, m_session->GetAccountId(),
+        realm.Id.Realm, static_cast<uint8>(m_session->GetSecurity())} : CommandExecutionContext{};
+}
+
+std::shared_ptr<CommandReply> ChatHandler::DeferReply()
+{
+    _replyDeferred = true;
+    if (!m_session)
+        return std::make_shared<CommandReply>([](std::string const&, bool) { });
+    uint32 accountId = m_session->GetAccountId();
+    uint64 sessionEpoch = m_session->GetSessionEpoch();
+    ObjectGuid playerGuid = m_session->GetPlayer() ? m_session->GetPlayer()->GetGUID() : ObjectGuid::Empty;
+    return std::make_shared<CommandReply>([accountId, sessionEpoch, playerGuid](std::string const& result, bool)
+    {
+        WorldSession* session = sWorldSessionMgr->FindSession(accountId);
+        if (session && session->GetSessionEpoch() == sessionEpoch && session->GetPlayer()
+            && session->GetPlayer()->GetGUID() == playerGuid)
+            for (auto const& line : CommandReplyFormatting::ClientLines(result))
+                ChatHandler(session).SendSysMessage(line);
+    });
+}
+
+std::shared_ptr<CommandReply> CliHandler::DeferReply()
+{
+    _replyDeferred = true;
+    return std::make_shared<CommandReply>([owner = _replyOwner, argument = m_callbackArg,
+        print = m_print, finished = _finished](std::string const& result, bool success)
+    {
+        (void)owner;
+        if (print)
+            print(argument, result);
+
+        if (finished)
+            finished(argument, success);
+    });
+}
 
 Player* ChatHandler::GetPlayer() const
 {

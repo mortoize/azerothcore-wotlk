@@ -7248,7 +7248,7 @@ void Player::SaveToDB(bool create, bool logout)
     CharacterDatabase.CommitTransaction(trans);
 }
 
-void Player::SaveToDB(CharacterDatabaseTransaction trans, bool create, bool logout)
+void Player::SaveToDB(CharacterDatabaseTransaction trans, bool create, bool logout, bool includePet)
 {
     // delay auto save at any saves (manual, in code, or autosave)
     m_nextSave = sWorld->getIntConfig(CONFIG_INTERVAL_SAVE);
@@ -7306,7 +7306,7 @@ void Player::SaveToDB(CharacterDatabaseTransaction trans, bool create, bool logo
 
     // save pet (hunter pet level and experience and all type pets health/mana).
     if (Pet* pet = GetPet())
-        pet->SavePetToDB(PET_SAVE_AS_CURRENT);
+        pet->SavePetToDB(PET_SAVE_AS_CURRENT, includePet ? trans : CharacterDatabaseTransaction{});
 }
 
 // flag data to be saved by UpdateAdditionalSaves a moment after an important change,

@@ -16,14 +16,17 @@
  */
 
 #include "Transaction.h"
+
+#include <mysqld_error.h>
+
+#include <sstream>
+#include <thread>
+
 #include "Errors.h"
 #include "Log.h"
 #include "MySQLConnection.h"
 #include "PreparedStatement.h"
 #include "Timer.h"
-#include <mysqld_error.h>
-#include <sstream>
-#include <thread>
 
 std::mutex TransactionTask::_deadlockLock;
 
@@ -47,6 +50,28 @@ void TransactionBase::AppendPreparedStatement(PreparedStatementBase* stmt)
     m_queries.emplace_back(data);
 }
 
+void TransactionBase::AppendPreparedGuard(PreparedStatementBase* statement)
+{
+    SQLElementData data = {};
+    data.type = SQL_ELEMENT_GUARD;
+    data.element = statement;
+    m_queries.push_back(data);
+}
+
+void TransactionBase::CopyTo(TransactionBase& destination) const
+{
+    ASSERT(!_cleanedUp);
+    for (auto const& query : m_queries)
+    {
+        if (query.type == SQL_ELEMENT_GUARD)
+            destination.AppendPreparedGuard(std::get<PreparedStatementBase*>(query.element)->Clone().release());
+        else if (query.type == SQL_ELEMENT_PREPARED)
+            destination.AppendPreparedStatement(std::get<PreparedStatementBase*>(query.element)->Clone().release());
+        else
+            destination.Append(std::get<std::string>(query.element));
+    }
+}
+
 void TransactionBase::Cleanup()
 {
     // This might be called by explicit calls to Cleanup or by the auto-destructor
@@ -57,6 +82,7 @@ void TransactionBase::Cleanup()
     {
         switch (data.type)
         {
+            case SQL_ELEMENT_GUARD:
             case SQL_ELEMENT_PREPARED:
             {
                 try
@@ -110,16 +136,19 @@ bool TransactionTask::Execute()
             // Make sure only 1 async thread retries a transaction so they don't keep dead-locking each other
             std::lock_guard<std::mutex> lock(_deadlockLock);
 
-            for (Milliseconds loopDuration{}, startMSTime = GetTimeMS(); loopDuration <= DEADLOCK_MAX_RETRY_TIME_MS; loopDuration = GetMSTimeDiffToNow(startMSTime))
+            for (Milliseconds loopDuration{}, startMSTime = GetTimeMS(); loopDuration <= DEADLOCK_MAX_RETRY_TIME_MS;
+                 loopDuration = GetMSTimeDiffToNow(startMSTime))
             {
                 if (!TryExecute())
                     return true;
 
-                LOG_WARN("sql.sql", "Deadlocked SQL Transaction, retrying. Loop timer: {} ms, Thread Id: {}", loopDuration.count(), threadId);
+                LOG_WARN("sql.sql", "Deadlocked SQL Transaction, retrying. Loop timer: {} ms, Thread Id: {}",
+                         loopDuration.count(), threadId);
             }
         }
 
-        LOG_ERROR("sql.sql", "Fatal deadlocked SQL Transaction, it will not be retried anymore. Thread Id: {}", threadId);
+        LOG_ERROR("sql.sql", "Fatal deadlocked SQL Transaction, it will not be retried anymore. Thread Id: {}",
+                  threadId);
     }
 
     // Clean up now.
@@ -128,15 +157,9 @@ bool TransactionTask::Execute()
     return false;
 }
 
-int TransactionTask::TryExecute()
-{
-    return m_conn->ExecuteTransaction(m_trans);
-}
+int TransactionTask::TryExecute() { return m_conn->ExecuteTransaction(m_trans); }
 
-void TransactionTask::CleanupOnFailure()
-{
-    m_trans->Cleanup();
-}
+void TransactionTask::CleanupOnFailure() { m_trans->Cleanup(); }
 
 bool TransactionWithResultTask::Execute()
 {
@@ -157,7 +180,8 @@ bool TransactionWithResultTask::Execute()
             // Make sure only 1 async thread retries a transaction so they don't keep dead-locking each other
             std::lock_guard<std::mutex> lock(_deadlockLock);
 
-            for (Milliseconds loopDuration{}, startMSTime = GetTimeMS(); loopDuration <= DEADLOCK_MAX_RETRY_TIME_MS; loopDuration = GetMSTimeDiffToNow(startMSTime))
+            for (Milliseconds loopDuration{}, startMSTime = GetTimeMS(); loopDuration <= DEADLOCK_MAX_RETRY_TIME_MS;
+                 loopDuration = GetMSTimeDiffToNow(startMSTime))
             {
                 if (!TryExecute())
                 {
@@ -165,11 +189,13 @@ bool TransactionWithResultTask::Execute()
                     return true;
                 }
 
-                LOG_WARN("sql.sql", "Deadlocked SQL Transaction, retrying. Loop timer: {} ms, Thread Id: {}", loopDuration.count(), threadId);
+                LOG_WARN("sql.sql", "Deadlocked SQL Transaction, retrying. Loop timer: {} ms, Thread Id: {}",
+                         loopDuration.count(), threadId);
             }
         }
 
-        LOG_ERROR("sql.sql", "Fatal deadlocked SQL Transaction, it will not be retried anymore. Thread Id: {}", threadId);
+        LOG_ERROR("sql.sql", "Fatal deadlocked SQL Transaction, it will not be retried anymore. Thread Id: {}",
+                  threadId);
     }
 
     // Clean up now.

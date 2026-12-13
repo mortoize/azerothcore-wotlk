@@ -19,6 +19,8 @@
 #include "StringConvert.h"
 #include "Tokenize.h"
 #include "CharacterDatabase.h"
+#include <mutex>
+#include <unordered_set>
 
 /*********************************************************/
 /***              PLAYER SETTINGS SYSTEM               ***/
@@ -26,6 +28,22 @@
 
 namespace PlayerSettingsStore
 {
+    namespace
+    {
+        std::mutex SourcesMutex;
+        std::unordered_set<std::string> PersistentSources;
+    }
+    void RegisterPersistentSource(std::string source)
+    {
+        std::lock_guard<std::mutex> lock(SourcesMutex);
+        PersistentSources.insert(std::move(source));
+    }
+    bool IsPersistentSource(std::string const& source)
+    {
+        std::lock_guard<std::mutex> lock(SourcesMutex);
+        return PersistentSources.count(source);
+    }
+
     // Common helper: parse space-separated data string into PlayerSettingVector
     PlayerSettingVector ParseSettingsData(std::string const& data)
     {
@@ -82,7 +100,7 @@ namespace PlayerSettingsStore
 
     void UpdateSetting(ObjectGuid::LowType playerLowGuid, std::string const& source, uint32 index, uint32 value)
     {
-        if (!sWorld->getBoolConfig(CONFIG_PLAYER_SETTINGS_ENABLED))
+        if (!sWorld->getBoolConfig(CONFIG_PLAYER_SETTINGS_ENABLED) && !IsPersistentSource(source))
             return;
 
         PlayerSettingVector settings = LoadPlayerSettings(playerLowGuid, source);
@@ -111,9 +129,6 @@ void Player::_LoadCharacterSettings(PreparedQueryResult result)
 {
     m_charSettingsMap.clear();
 
-    if (!sWorld->getBoolConfig(CONFIG_PLAYER_SETTINGS_ENABLED))
-        return;
-
     if (!result)
         return;
 
@@ -121,6 +136,7 @@ void Player::_LoadCharacterSettings(PreparedQueryResult result)
     {
         Field* fields = result->Fetch();
         std::string source = fields[0].Get<std::string>();
+        if (!sWorld->getBoolConfig(CONFIG_PLAYER_SETTINGS_ENABLED) && !PlayerSettingsStore::IsPersistentSource(source)) continue;
         std::string data = fields[1].Get<std::string>();
 
         PlayerSettingVector settings = PlayerSettingsStore::ParseSettingsData(data);
@@ -143,12 +159,9 @@ PlayerSetting Player::GetPlayerSetting(std::string const& source, uint32 index)
 
 void Player::_SavePlayerSettings(CharacterDatabaseTransaction trans)
 {
-    if (!sWorld->getBoolConfig(CONFIG_PLAYER_SETTINGS_ENABLED))
-        return;
-
     for (auto const& [source, settings] : m_charSettingsMap)
     {
-        if (settings.empty())
+        if (settings.empty() || (!sWorld->getBoolConfig(CONFIG_PLAYER_SETTINGS_ENABLED) && !PlayerSettingsStore::IsPersistentSource(source)))
             continue;
 
         CharacterDatabasePreparedStatement* stmt = PlayerSettingsStore::PrepareReplaceStatement(GetGUID().GetCounter(), source, settings);

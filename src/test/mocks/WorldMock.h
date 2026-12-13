@@ -23,8 +23,10 @@
 #include "IWorld.h"
 #include "gmock/gmock.h"
 
+#if defined(__GNUC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
+#endif
 
 inline void AddScripts() {}
 
@@ -90,6 +92,8 @@ public:
     MOCK_METHOD(void, RemoveOldCorpses, ());
     MOCK_METHOD(void, ReloadRBAC, ());
 };
+#if defined(__GNUC__)
 #pragma GCC diagnostic pop
+#endif
 
 #endif //AZEROTHCORE_WORLDMOCK_H
