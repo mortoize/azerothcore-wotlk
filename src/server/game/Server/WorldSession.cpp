@@ -902,11 +902,19 @@ void WorldSession::LogoutPlayer(bool save, bool redirecting)
         if (Map* _map = _player->FindMap())
         {
             _map->RemovePlayerFromMap(_player, !_trackedLogoutTransaction);
+            if (_trackedLogoutTransaction)
+            {
+                // The normal deleting path removes these registrations in Map::DeleteFromWorld.
+                // A tracked body must disappear from readers while its save awaits acknowledgement.
+                _map->RemoveUpdateObject(_player);
+                _player->ResetMap();
+            }
             _map->AfterPlayerUnlinkFromMap();
         }
 
         if (_trackedLogoutTransaction)
         {
+            ObjectAccessor::RemoveObject(_player);
             // Detached from maps and ObjectAccessor; retained exclusively by the owning coordinator.
             _trackedLogoutPrepared = true;
             return;
