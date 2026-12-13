@@ -54,7 +54,8 @@ std::shared_ptr<CommandReply> ChatHandler::DeferReply()
         WorldSession* session = sWorldSessionMgr->FindSession(accountId);
         if (session && session->GetSessionEpoch() == sessionEpoch && session->GetPlayer()
             && session->GetPlayer()->GetGUID() == playerGuid)
-            ChatHandler(session).SendSysMessage(result);
+            for (auto const& line : CommandReply::ClientLines(result))
+                ChatHandler(session).SendSysMessage(line);
     });
 }
 

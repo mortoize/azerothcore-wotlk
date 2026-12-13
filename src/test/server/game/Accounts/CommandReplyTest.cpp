@@ -50,3 +50,13 @@ TEST(CommandReplyTest, LegacyNullSessionHasNoAuthorityAndDefersSafely)
     EXPECT_TRUE(reply->Complete("denied"));
     EXPECT_FALSE(reply->Complete("late response"));
 }
+
+TEST(CommandReplyTest, ClientLinesPreserveUtf8AndRespectByteLimit)
+{
+    std::string prefix(239, 'a');
+    EXPECT_EQ((std::vector<std::string>{prefix, "őXYZ", "next"}), CommandReply::ClientLines(prefix + "őXYZ\nnext"));
+    EXPECT_EQ((std::vector<std::string>{std::string(240, 'b'), "c"}),
+              CommandReply::ClientLines(std::string(240, 'b') + "c"));
+    EXPECT_EQ((std::vector<std::string>{"", "line"}), CommandReply::ClientLines("\nline\n"));
+    EXPECT_TRUE(CommandReply::ClientLines("").empty());
+}
