@@ -3810,6 +3810,7 @@ bool Player::resetTalents(bool noResetCost, bool deferPersistence)
 {
     if (deferPersistence && (!noResetCost || GetPet() || GetTemporaryUnsummonedPetNumber()))
         return false;
+
     // xinef: check if we have enough money
     uint32 resetCost = 0;
     if (!noResetCost && !sWorld->getBoolConfig(CONFIG_NO_RESET_TALENT_COST))

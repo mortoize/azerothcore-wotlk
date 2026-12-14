@@ -20,14 +20,13 @@
 */
 
 #include "WorldSession.h"
-#include "FeatureAccessMgr.h"
-#include <atomic>
 #include "AccountMgr.h"
 #include "BanMgr.h"
 #include "BattlegroundMgr.h"
 #include "CharacterPackets.h"
 #include "Common.h"
 #include "DatabaseEnv.h"
+#include "FeatureAccessMgr.h"
 #include "GameTime.h"
 #include "GossipDef.h"
 #include "Group.h"
@@ -60,6 +59,7 @@
 #include "WorldPacket.h"
 #include "WorldSocket.h"
 #include "WorldState.h"
+#include <atomic>
 
 namespace
 {
