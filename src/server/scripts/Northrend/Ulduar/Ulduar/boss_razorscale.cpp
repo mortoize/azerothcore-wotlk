@@ -1368,40 +1368,41 @@ public:
     explicit go_razorscale_harpoon() : GameObjectScript("go_razorscale_harpoon")
     { }
 
-    bool OnGossipHello(Player* /*player*/, GameObject* go) override
-    {
-        Creature* controller = go->FindNearestCreature(NPC_RAZORSCALE_CONTROLLER, 10.0f);
-
-        uint32 spell = 0;
-        switch (go->GetEntry())
-        {
-            case GO_RAZOR_HARPOON_1:
-                spell = SPELL_HARPOON_SHOT_1;
-                break;
-            case GO_RAZOR_HARPOON_2:
-                spell = SPELL_HARPOON_SHOT_2;
-                break;
-            case GO_RAZOR_HARPOON_3:
-                spell = SPELL_HARPOON_SHOT_3;
-                break;
-            case GO_RAZOR_HARPOON_4:
-                spell = SPELL_HARPOON_SHOT_4;
-                break;
-        }
-
-        if (!spell || !controller)
-            return true;
-
-        // spend it only once it fired
-        go->SetGameObjectFlag(GO_FLAG_NOT_SELECTABLE);
-        controller->CastSpell(controller, spell, true);
-        return true;
-    }
-
     struct go_razorscale_harpoonAI : public GameObjectAI
     {
         explicit go_razorscale_harpoonAI(GameObject* go) : GameObjectAI(go)
         { }
+
+        // Report-use clicks reach the AI even when the tinkering lock blocks direct use.
+        bool GossipHello(Player* /*player*/, bool /*reportUse*/) override
+        {
+            Creature* controller = me->FindNearestCreature(NPC_RAZORSCALE_CONTROLLER, 10.0f);
+
+            uint32 spell = 0;
+            switch (me->GetEntry())
+            {
+                case GO_RAZOR_HARPOON_1:
+                    spell = SPELL_HARPOON_SHOT_1;
+                    break;
+                case GO_RAZOR_HARPOON_2:
+                    spell = SPELL_HARPOON_SHOT_2;
+                    break;
+                case GO_RAZOR_HARPOON_3:
+                    spell = SPELL_HARPOON_SHOT_3;
+                    break;
+                case GO_RAZOR_HARPOON_4:
+                    spell = SPELL_HARPOON_SHOT_4;
+                    break;
+            }
+
+            if (!spell || !controller)
+                return true;
+
+            // spend it only once it fired
+            me->SetGameObjectFlag(GO_FLAG_NOT_SELECTABLE);
+            controller->CastSpell(controller, spell, true);
+            return true;
+        }
 
         void Reset() override
         {

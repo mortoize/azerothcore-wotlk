@@ -229,6 +229,7 @@ public:
     [[nodiscard]] bool hasLootRecipient() const { return m_lootRecipient || m_lootRecipientGroup; }
     bool isTappedBy(Player const* player) const;    // return true if the creature is tapped by the player or a member of his party.
     [[nodiscard]] bool CanGeneratePickPocketLoot() const;
+    [[nodiscard]] bool IsKilledUnderPossessedAI() const { return _killedUnderPossessedAI; }
     void SetPickPocketLootTime();
     void ResetPickPocketLootTime() { lootPickPocketRestoreTime = 0; }
 
@@ -524,6 +525,10 @@ protected:
 private:
     bool _useAssignedLevelForTarget = false;
     void ForcedDespawn(Milliseconds timeMSToDespawn = 0ms, Seconds forcedRespawnTimer = 0s);
+    bool RestoreAIAfterCharmedDeath();
+
+    // PossessedAI::JustDied disabled the loot of a creature killed under it; it misses JustDied once restored
+    bool _killedUnderPossessedAI{false};
 
     [[nodiscard]] bool CanPeriodicallyCallForAssistance() const;
 

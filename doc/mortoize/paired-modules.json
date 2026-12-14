@@ -1,0 +1,44 @@
+{
+  "modules": [
+    {
+      "name": "mod-character-services",
+      "repository": "https://github.com/mortoize/mod-character-services.git",
+      "commit": "f97f660f979c661cc505b068696a655356eeb2a7"
+    },
+    {
+      "name": "mod-dungeon-master",
+      "repository": "https://github.com/mortoize/mod-dungeon-master.git",
+      "commit": "0a97f93a661dc4172330fe5467c0a9069c646f48"
+    },
+    {
+      "name": "mod-fastforward",
+      "repository": "https://github.com/mortoize/mod-fastforward.git",
+      "commit": "1239791c0d7a55322200c3d9a40d3a577dcaef9b"
+    },
+    {
+      "name": "mod-instance-tools",
+      "repository": "https://github.com/mortoize/mod-instance-tools.git",
+      "commit": "36d6d90be95a1dae92826137569c5dc6ec08bd37"
+    },
+    {
+      "name": "mod-mount-requirements",
+      "repository": "https://github.com/mortoize/mod-mount-requirements.git",
+      "commit": "5ce5494770eeda9b985353c402d669f363d26da2"
+    },
+    {
+      "name": "mod-playerbots",
+      "repository": "https://github.com/mortoize/mod-playerbots.git",
+      "commit": "271de50028897933bff4c9f3984aeb33b42cb525"
+    },
+    {
+      "name": "mod-treasure",
+      "repository": "https://github.com/mortoize/mod-treasure.git",
+      "commit": "8a7e3a1b7833c845d0ae9fc576d6d6e2419e4ea7"
+    },
+    {
+      "name": "mod-ah-bot-plus",
+      "repository": "https://github.com/NathanHandley/mod-ah-bot-plus.git",
+      "commit": "f685832994c825f90aa5a3dc0e1620aa568e875b"
+    }
+  ]
+}
