@@ -1,5 +1,11 @@
 # Paired upstream synchronization candidate
 
+The primary upstream remains `mod-playerbots/azerothcore-wotlk`, and the Mortoize
+default branch remains `Playerbot`. AzerothCore is an additional fix source. The
+GitHub fork relationship and Playerbots support are retained. For local Git use,
+`origin` names Mortoize, `upstream` names Playerbots, and `azerothcore` names the
+original project.
+
 The core preserves the Mortoize `Playerbot` history and merges Playerbots core
 staging `f4846ee9279b4635b29f55a418b176d69b8d35aa`, then AzerothCore master
 `3798e338d9ca786b8af74a2a9a81dea645d936c4`.
