@@ -47,7 +47,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build gcc g++ clang libmysqlclient-dev \
-            libssl-dev libbz2-dev libreadline-dev libncurses-dev libboost-all-dev
+            libssl-dev libbz2-dev libreadline-dev libncurses-dev libboost-all-dev libicu-dev
       - name: Configure
         run: >-
           cmake -S . -B build -G Ninja
