@@ -182,6 +182,7 @@ WorldSession::~WorldSession()
     FinalizeTrackedLogout();
     if (_mailLoginTicket)
         _mailLoginTicket->Cancel();
+
     FlushRejectedPacketLogs(true);
 
     if (!_headless)
