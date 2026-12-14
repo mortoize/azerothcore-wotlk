@@ -22,9 +22,17 @@ and the upstream quest-level hook and rejected-packet logging. Razorscale harpoo
 handling moves into its existing GameObject AI so validated report-use clicks
 reach it with the current lock 1635 data.
 
-The paired Linux CI checks all eight pinned modules with Clang and GCC, including
-a build without precompiled headers. GoogleTest XML must contain successful,
-executed results for every name in `mortoize-required-regressions.txt`.
+Builds and tests run locally. GitHub Actions is disabled in both Mortoize forks;
+GitHub stores the source, review PRs and accepted releases. The inherited upstream
+workflows are preserved without enabling them. There is no GitHub build gate.
+
+For a fresh local checkout, `python3 apps/ci/mortoize-paired-sources.py` fetches the
+eight exact module commits and writes `paired-sources.json`. Configure an
+out-of-tree CMake build with `BUILD_TESTING=ON`, then build locally. Run CTest
+with `GTEST_OUTPUT=xml:<absolute-path>/gtest.xml` and retain its JUnit report.
+`python3 apps/ci/mortoize-validate-tests.py <absolute-path>/gtest.xml` rejects
+absent, failed or skipped mandatory regressions. For a full local no-PCH build,
+also set `USE_COREPCH=OFF` and `USE_SCRIPTPCH=OFF` in a separate build directory.
 
 ## Database acceptance
 

@@ -21,7 +21,6 @@ permissions:
 
 jobs:
   macos-build:
-    if: github.repository == 'mod-playerbots/azerothcore-wotlk'
     strategy:
       fail-fast: false
       matrix:
