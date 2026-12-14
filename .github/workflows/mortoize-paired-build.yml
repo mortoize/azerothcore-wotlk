@@ -41,6 +41,8 @@ jobs:
     name: ${{ matrix.os }}-${{ matrix.cxx }}-pch-${{ matrix.pch }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Checkout the eight pinned modules
         run: python3 apps/ci/mortoize-paired-sources.py
       - name: Install build requirements
