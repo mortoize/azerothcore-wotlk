@@ -10,6 +10,8 @@ on:
 
 jobs:
   build:
+    # Mortoize validates its pinned eight-module set in mortoize-paired-build.yml.
+    if: github.repository == 'mod-playerbots/azerothcore-wotlk'
     strategy:
       fail-fast: false
       matrix:
