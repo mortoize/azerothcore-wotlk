@@ -28,7 +28,7 @@
     {
       "name": "mod-playerbots",
       "repository": "https://github.com/mortoize/mod-playerbots.git",
-      "commit": "61f6a5f99c4cdc56a8f77a6f7f2b007991d64ece"
+      "commit": "1abb4fd2262c0923b241f63154d25470e6738c36"
     },
     {
       "name": "mod-treasure",
@@ -43,7 +43,7 @@
     {
       "name": "mod-profession-services",
       "repository": "https://github.com/mortoize/mod-profession-services.git",
-      "commit": "71a804d5e23162b4d1cf0377c3e826996658dade"
+      "commit": "63021902e812930f7dcf7b6ba7d6b3b57e495ba0"
     }
   ]
 }
