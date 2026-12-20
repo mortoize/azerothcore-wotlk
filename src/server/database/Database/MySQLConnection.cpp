@@ -32,6 +32,12 @@
 #include <mysqld_error.h>
 #include <utility>
 
+namespace
+{
+    // MySQL server 8.0.24+, also when built against older 8.0 client headers.
+    constexpr uint32 ServerClientInteractionTimeout = 4031;
+} // namespace
+
 MySQLConnectionInfo::MySQLConnectionInfo(std::string_view infoString)
 {
     std::vector<std::string_view> tokens = Acore::Tokenize(infoString, ';', true);
@@ -633,6 +639,7 @@ bool MySQLConnection::_HandleMySQLErrno(uint32 errNo, char const* err, uint8 att
     std::string str = "";
     switch (errNo)
     {
+        case ServerClientInteractionTimeout:
         case CR_SERVER_GONE_ERROR:
         case CR_SERVER_LOST:
         case CR_SERVER_LOST_EXTENDED:

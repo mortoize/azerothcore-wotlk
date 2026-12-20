@@ -599,8 +599,11 @@ void Player::AddQuest(Quest const* quest, Object* questGiver)
         stmt->SetData(2, GitRevision::GetHash());
         stmt->SetData(3, GitRevision::GetDate());
 
-        // add to Quest Tracker
-        CharacterDatabase.Execute(stmt);
+        // Keep accept/abandon/complete events ordered, including same-second reaccepts.
+        auto trans = CharacterDatabase.BeginTransaction();
+        trans->AddOrderingKey(GetGUID().GetRawValue());
+        trans->Append(stmt);
+        CharacterDatabase.CommitTransaction(trans);
     }
 
     // Xinef: area auras may change on quest accept!
@@ -650,8 +653,11 @@ void Player::CompleteQuest(uint32 quest_id)
         stmt->SetData(0, quest_id);
         stmt->SetData(1, GetGUID().GetCounter());
 
-        // add to Quest Tracker
-        CharacterDatabase.Execute(stmt);
+        // Keep accept/abandon/complete events ordered, including same-second reaccepts.
+        auto trans = CharacterDatabase.BeginTransaction();
+        trans->AddOrderingKey(GetGUID().GetRawValue());
+        trans->Append(stmt);
+        CharacterDatabase.CommitTransaction(trans);
     }
 }
 

@@ -25,8 +25,8 @@
 #include "Geometry.h"
 #include "GridNotifiers.h"
 #include "Group.h"
-#include "InstanceScript.h"
 #include "IVMapMgr.h"
+#include "InstanceScript.h"
 #include "LFGMgr.h"
 #include "MapGrid.h"
 #include "MapInstanced.h"
@@ -42,8 +42,8 @@
 #include "TC9Sidecar.h"
 #include "Transport.h"
 #include "VMapFactory.h"
-#include "Vehicle.h"
 #include "VMapMgr2.h"
+#include "Vehicle.h"
 #include "Weather.h"
 #include "WeatherMgr.h"
 
@@ -2516,7 +2516,11 @@ void Map::SaveCreatureRespawnTime(ObjectGuid::LowType spawnId, time_t& respawnTi
     stmt->SetData(1, uint32(respawnTime));
     stmt->SetData(2, GetId());
     stmt->SetData(3, GetInstanceId());
-    CharacterDatabase.Execute(stmt);
+    auto trans = CharacterDatabase.BeginTransaction();
+    // Respawn updates/deletes must keep submission order across async DB workers.
+    trans->AddOrderingKey(ObjectGuid::Create<HighGuid::Unit>(0, spawnId).GetRawValue());
+    trans->Append(stmt);
+    CharacterDatabase.CommitTransaction(trans);
 }
 
 void Map::RemoveCreatureRespawnTime(ObjectGuid::LowType spawnId)
@@ -2532,7 +2536,11 @@ void Map::RemoveCreatureRespawnTime(ObjectGuid::LowType spawnId)
     stmt->SetData(0, spawnId);
     stmt->SetData(1, GetId());
     stmt->SetData(2, GetInstanceId());
-    CharacterDatabase.Execute(stmt);
+    auto trans = CharacterDatabase.BeginTransaction();
+    // Respawn updates/deletes must keep submission order across async DB workers.
+    trans->AddOrderingKey(ObjectGuid::Create<HighGuid::Unit>(0, spawnId).GetRawValue());
+    trans->Append(stmt);
+    CharacterDatabase.CommitTransaction(trans);
 }
 
 void Map::ForceCreatureRespawn(ObjectGuid::LowType spawnId)

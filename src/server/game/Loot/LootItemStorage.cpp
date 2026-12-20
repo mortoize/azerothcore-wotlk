@@ -18,6 +18,7 @@
 #include "LootItemStorage.h"
 #include "DatabaseEnv.h"
 #include "ObjectMgr.h"
+#include "Player.h"
 #include "PreparedStatement.h"
 #include "QueryResult.h"
 #include "Timer.h"
@@ -68,15 +69,21 @@ void LootItemStorage::LoadStorageFromDB()
 
 void LootItemStorage::RemoveEntryFromDB(ObjectGuid containerGUID, uint32 itemid, uint32 count, uint32 itemIndex, CharacterDatabaseTransaction trans /*= nullptr*/)
 {
+    bool const standalone = !trans;
+    if (standalone)
+        trans = CharacterDatabase.BeginTransaction();
+    trans->AddOrderingKey(containerGUID.GetRawValue());
     CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_ITEMCONTAINER_SINGLE_ITEM);
     stmt->SetData(0, containerGUID.GetCounter());
     stmt->SetData(1, itemid);
     stmt->SetData(2, count);
     stmt->SetData(3, itemIndex);
-    CharacterDatabase.ExecuteOrAppend(trans, stmt);
+    trans->Append(stmt);
+    if (standalone)
+        CharacterDatabase.CommitTransaction(trans);
 }
 
-void LootItemStorage::AddNewStoredLoot(Loot* loot, Player* /*player*/)
+void LootItemStorage::AddNewStoredLoot(Loot* loot, Player* player)
 {
     if (lootItemStore.find(loot->containerGUID) != lootItemStore.end())
     {
@@ -85,6 +92,9 @@ void LootItemStorage::AddNewStoredLoot(Loot* loot, Player* /*player*/)
     }
 
     CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+    trans->AddOrderingKey(loot->containerGUID.GetRawValue());
+    if (player)
+        trans->AddOrderingKey(player->GetGUID().GetRawValue());
     CharacterDatabasePreparedStatement* stmt = nullptr;
 
     StoredLootItemList& itemList = lootItemStore[loot->containerGUID];
@@ -288,9 +298,15 @@ void LootItemStorage::RemoveStoredLootMoney(ObjectGuid containerGUID, Loot* loot
 
 void LootItemStorage::RemoveStoredLoot(ObjectGuid containerGUID, CharacterDatabaseTransaction trans /*= nullptr*/)
 {
+    bool const standalone = !trans;
+    if (standalone)
+        trans = CharacterDatabase.BeginTransaction();
+    trans->AddOrderingKey(containerGUID.GetRawValue());
     lootItemStore.erase(containerGUID);
 
     CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_ITEMCONTAINER_CONTAINER);
     stmt->SetData(0, containerGUID.GetCounter());
-    CharacterDatabase.ExecuteOrAppend(trans, stmt);
+    trans->Append(stmt);
+    if (standalone)
+        CharacterDatabase.CommitTransaction(trans);
 }

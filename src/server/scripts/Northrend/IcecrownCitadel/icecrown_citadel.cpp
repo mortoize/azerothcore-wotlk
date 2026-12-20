@@ -1304,9 +1304,9 @@ public:
     void JustDied(Unit* /*killer*/) override
     {
         if (IsUndead)
-            Talk(SAY_CAPTAIN_DEATH);
-        else
             Talk(SAY_CAPTAIN_SECOND_DEATH);
+        else
+            Talk(SAY_CAPTAIN_DEATH);
 
         IsUndead = false;
     }

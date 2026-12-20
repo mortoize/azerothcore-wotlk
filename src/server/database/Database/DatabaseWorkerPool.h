@@ -42,6 +42,7 @@ template <typename T>
 class ProducerConsumerQueue;
 
 class SQLOperation;
+class DatabaseTransactionQueue;
 struct MySQLConnectionInfo;
 
 template <class T>
@@ -236,6 +237,7 @@ private:
 
     //! Queue shared by async worker threads.
     std::unique_ptr<ProducerConsumerQueue<SQLOperation*>> _queue;
+    std::shared_ptr<DatabaseTransactionQueue> _transactionQueue;
     std::array<std::vector<std::unique_ptr<T>>, IDX_SIZE> _connections;
     std::unique_ptr<MySQLConnectionInfo> _connectionInfo;
     std::vector<uint8> _preparedStatementSize;

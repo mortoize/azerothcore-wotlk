@@ -16,17 +16,15 @@
  */
 
 #include "Transaction.h"
-
-#include <mysqld_error.h>
-
-#include <sstream>
-#include <thread>
-
 #include "Errors.h"
 #include "Log.h"
 #include "MySQLConnection.h"
 #include "PreparedStatement.h"
 #include "Timer.h"
+#include <algorithm>
+#include <mysqld_error.h>
+#include <sstream>
+#include <thread>
 
 std::mutex TransactionTask::_deadlockLock;
 
@@ -61,6 +59,9 @@ void TransactionBase::AppendPreparedGuard(PreparedStatementBase* statement)
 void TransactionBase::CopyTo(TransactionBase& destination) const
 {
     ASSERT(!_cleanedUp);
+    for (uint64 key : _orderingKeys)
+        destination.AddOrderingKey(key);
+
     for (auto const& query : m_queries)
     {
         if (query.type == SQL_ELEMENT_GUARD)
@@ -70,6 +71,18 @@ void TransactionBase::CopyTo(TransactionBase& destination) const
         else
             destination.Append(std::get<std::string>(query.element));
     }
+}
+
+void TransactionBase::AddOrderingKey(uint64 key)
+{
+    if (key && std::find(_orderingKeys.begin(), _orderingKeys.end(), key) == _orderingKeys.end())
+        _orderingKeys.push_back(key);
+}
+
+TransactionTask::~TransactionTask()
+{
+    if (_onFinished)
+        _onFinished();
 }
 
 void TransactionBase::Cleanup()

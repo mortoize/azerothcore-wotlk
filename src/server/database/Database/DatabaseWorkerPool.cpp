@@ -18,6 +18,7 @@
 #include "DatabaseWorkerPool.h"
 #include "AdhocStatement.h"
 #include "CharacterDatabase.h"
+#include "DatabaseTransactionQueue.h"
 #include "Errors.h"
 #include "Log.h"
 #include "LoginDatabase.h"
@@ -42,25 +43,33 @@
 #endif
 
 template <class T>
-DatabaseWorkerPool<T>::DatabaseWorkerPool() :
-    _queue(new ProducerConsumerQueue<SQLOperation*>()),
-    _async_threads(0),
-    _synch_threads(0)
+DatabaseWorkerPool<T>::DatabaseWorkerPool()
+    : _queue(new ProducerConsumerQueue<SQLOperation*>()),
+      _transactionQueue(std::make_shared<DatabaseTransactionQueue>(*_queue)), _async_threads(0), _synch_threads(0)
 {
     WPFatal(mysql_thread_safe(), "Used MySQL library isn't thread-safe.");
 
     bool isSupportClientDB = mysql_get_client_version() >= MIN_MYSQL_CLIENT_VERSION;
     bool isSameClientDB = mysql_get_client_version() == MYSQL_VERSION_ID;
 
-    WPFatal(isSupportClientDB, "AzerothCore does not support MySQL versions below 8.0\n\nFound version: {} / {}. Server compiled with: {}.\nSearch the wiki for ACE00043 in Common Errors (https://www.azerothcore.org/wiki/common-errors#ace00043).",
-        mysql_get_client_info(), mysql_get_client_version(), MYSQL_VERSION_ID);
-    WPFatal(isSameClientDB, "Used MySQL library version ({} id {}) does not match the version id used to compile AzerothCore (id {}).\nSearch the wiki for ACE00046 in Common Errors (https://www.azerothcore.org/wiki/common-errors#ace00046).",
-        mysql_get_client_info(), mysql_get_client_version(), MYSQL_VERSION_ID);
+    WPFatal(isSupportClientDB,
+            "AzerothCore does not support MySQL versions below 8.0\n\nFound "
+            "version: {} / {}. Server compiled with: {}.\nSearch the wiki for "
+            "ACE00043 in Common Errors "
+            "(https://www.azerothcore.org/wiki/common-errors#ace00043).",
+            mysql_get_client_info(), mysql_get_client_version(), MYSQL_VERSION_ID);
+    WPFatal(isSameClientDB,
+            "Used MySQL library version ({} id {}) does not match the version id "
+            "used to compile AzerothCore (id {}).\nSearch the wiki for ACE00046 "
+            "in Common Errors "
+            "(https://www.azerothcore.org/wiki/common-errors#ace00046).",
+            mysql_get_client_info(), mysql_get_client_version(), MYSQL_VERSION_ID);
 }
 
 template <class T>
 DatabaseWorkerPool<T>::~DatabaseWorkerPool()
 {
+    _transactionQueue->Cancel();
     _queue->Cancel();
 }
 
@@ -81,10 +90,12 @@ uint32 DatabaseWorkerPool<T>::Open()
     LOG_INFO("sql.driver", "Opening DatabasePool '{}'. Asynchronous connections: {}, synchronous connections: {}.",
         GetDatabaseName(), _async_threads, _synch_threads);
 
+    _transactionQueue->Cancel();
     _queue->Cancel();
     _connections[IDX_ASYNC].clear();
     _connections[IDX_SYNCH].clear();
     _queue->Reset();
+    _transactionQueue = std::make_shared<DatabaseTransactionQueue>(*_queue);
 
     uint32 error = OpenConnections(IDX_ASYNC, _async_threads);
 
@@ -107,7 +118,8 @@ uint32 DatabaseWorkerPool<T>::Open()
 template <class T>
 void DatabaseWorkerPool<T>::Close()
 {
-    LOG_INFO("sql.driver", "Closing down DatabasePool '{}'. Waiting for {} queries to finish...", GetDatabaseName(), _queue->Size());
+    LOG_INFO("sql.driver", "Closing down DatabasePool '{}'. Waiting for {} queries to finish...", GetDatabaseName(),
+             QueueSize());
 
     // Gracefully close async query queue, worker threads will block when the destructor
     // is called from the .clear() functions below until the queue is empty
@@ -264,7 +276,7 @@ void DatabaseWorkerPool<T>::CommitTransaction(SQLTransaction<T> transaction)
     }
 #endif // ACORE_DEBUG
 
-    Enqueue(new TransactionTask(transaction));
+    _transactionQueue->Push(std::make_unique<TransactionTask>(transaction), transaction->GetOrderingKeys());
 }
 
 template <class T>
@@ -289,7 +301,7 @@ TransactionCallback DatabaseWorkerPool<T>::AsyncCommitTransaction(SQLTransaction
 
     TransactionWithResultTask* task = new TransactionWithResultTask(transaction);
     TransactionFuture result = task->GetFuture();
-    Enqueue(task);
+    _transactionQueue->Push(std::unique_ptr<TransactionTask>(task), transaction->GetOrderingKeys());
     return TransactionCallback(std::move(result));
 }
 
@@ -469,7 +481,7 @@ void DatabaseWorkerPool<T>::Enqueue(SQLOperation* op)
 template <class T>
 std::size_t DatabaseWorkerPool<T>::QueueSize() const
 {
-    return _queue->Size();
+    return _queue->Size() + _transactionQueue->Waiting();
 }
 
 template <class T>

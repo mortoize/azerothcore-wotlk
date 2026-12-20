@@ -18,14 +18,13 @@
 #ifndef _TRANSACTION_H
 #define _TRANSACTION_H
 
-#include <functional>
-#include <mutex>
-#include <vector>
-
 #include "DatabaseEnvFwd.h"
 #include "Define.h"
 #include "SQLOperation.h"
 #include "StringFormat.h"
+#include <functional>
+#include <mutex>
+#include <vector>
 
 /*! Transactions, high level class. */
 class AC_DATABASE_API TransactionBase
@@ -52,6 +51,12 @@ public:
     [[nodiscard]] std::size_t GetSize() const { return m_queries.size(); }
     [[nodiscard]] std::vector<SQLElementData> const& GetQueriesForTest() const { return m_queries; }
 
+    // Async DatabaseWorkerPool commits with an overlapping key execute in
+    // submission order, without blocking map threads. Keys are pool-local resource
+    // identities. Add every resource when a transaction spans several owners.
+    void AddOrderingKey(uint64 key);
+    [[nodiscard]] std::vector<uint64> const& GetOrderingKeys() const { return _orderingKeys; }
+
 protected:
     void AppendPreparedStatement(PreparedStatementBase* statement);
     void AppendPreparedGuard(PreparedStatementBase* statement);
@@ -61,6 +66,7 @@ protected:
 
 private:
     bool _cleanedUp{false};
+    std::vector<uint64> _orderingKeys;
 };
 
 template <typename T>
@@ -90,10 +96,11 @@ class AC_DATABASE_API TransactionTask : public SQLOperation
 
     friend class DatabaseWorker;
     friend class TransactionCallback;
+    friend class DatabaseTransactionQueue;
 
 public:
     TransactionTask(std::shared_ptr<TransactionBase> trans) : m_trans(std::move(trans)) {}
-    ~TransactionTask() override = default;
+    ~TransactionTask() override;
 
     [[nodiscard]] TransactionBase const* GetTransactionForTest() const { return m_trans.get(); }
 
@@ -104,6 +111,9 @@ protected:
 
     std::shared_ptr<TransactionBase> m_trans;
     static std::mutex _deadlockLock;
+
+private:
+    std::function<void()> _onFinished;
 };
 
 class AC_DATABASE_API TransactionWithResultTask : public TransactionTask

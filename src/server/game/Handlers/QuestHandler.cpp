@@ -436,8 +436,11 @@ void WorldSession::HandleQuestLogRemoveQuest(WorldPackets::Quest::QuestLogRemove
                 stmt->SetData(0, questId);
                 stmt->SetData(1, _player->GetGUID().GetCounter());
 
-                // add to Quest Tracker
-                CharacterDatabase.Execute(stmt);
+                // Keep tracker updates behind the corresponding accept event.
+                auto trans = CharacterDatabase.BeginTransaction();
+                trans->AddOrderingKey(_player->GetGUID().GetRawValue());
+                trans->Append(stmt);
+                CharacterDatabase.CommitTransaction(trans);
             }
         }
 

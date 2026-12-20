@@ -341,6 +341,8 @@ void Item::SaveToDB(CharacterDatabaseTransaction trans)
     if (!isInTransaction)
         trans = CharacterDatabase.BeginTransaction();
 
+    trans->AddOrderingKey(GetGUID().GetRawValue());
+    trans->AddOrderingKey(GetOwnerGUID().GetRawValue());
     ObjectGuid::LowType guid = GetGUID().GetCounter();
     switch (uState)
     {

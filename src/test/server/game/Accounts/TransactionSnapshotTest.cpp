@@ -16,10 +16,9 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include <gtest/gtest.h>
-
 #include "PreparedStatement.h"
 #include "Transaction.h"
+#include <gtest/gtest.h>
 
 namespace
 {
@@ -74,4 +73,16 @@ TEST(TransactionSnapshot, RetryKeepsIdentityGuardBeforeWrites)
     EXPECT_EQ("original-character-identity", std::get<std::string>(retry.Statement()->GetParameters().at(0).data));
     EXPECT_EQ(SQL_ELEMENT_RAW, retry.Element(1).type);
     EXPECT_EQ("UPDATE example SET value=2", retry.Raw());
+}
+
+TEST(TransactionSnapshot, RetryPreservesEveryOrderingResourceWithoutDuplicates)
+{
+    InspectableTransaction original;
+    original.AddOrderingKey(100);
+    original.AddOrderingKey(200);
+    original.AddOrderingKey(100);
+    original.AddOrderingKey(0);
+    InspectableTransaction retry;
+    original.CopyTo(retry);
+    EXPECT_EQ(retry.GetOrderingKeys(), (std::vector<uint64>{100, 200}));
 }

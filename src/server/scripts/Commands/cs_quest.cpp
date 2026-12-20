@@ -475,8 +475,11 @@ public:
             stmt->SetData(0, entry);
             stmt->SetData(1, playerTarget->GetGUID().GetCounter());
 
-            // add to Quest Tracker
-            CharacterDatabase.Execute(stmt);
+            // Keep tracker updates behind the corresponding accept event.
+            auto trans = CharacterDatabase.BeginTransaction();
+            trans->AddOrderingKey(playerTarget->GetGUID().GetRawValue());
+            trans->Append(stmt);
+            CharacterDatabase.CommitTransaction(trans);
         }
 
         handler->PSendSysMessage(LANG_COMMAND_QUEST_COMPLETE, quest->GetTitle(), entry);

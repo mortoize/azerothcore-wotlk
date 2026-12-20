@@ -512,23 +512,28 @@ void Pet::SavePetToDB(PetSaveMode mode, CharacterDatabaseTransaction transaction
         return;
 
     CharacterDatabaseTransaction const tracked = transaction ? transaction : owner->GetSession()->GetLogoutTransaction();
+    CharacterDatabaseTransaction trans = tracked ? tracked : CharacterDatabase.BeginTransaction();
+    // Pet numbers are stable DB identities, independent of the current creature entry/GUID.
+    trans->AddOrderingKey((uint64(HighGuid::Pet) << 48) | m_charmInfo->GetPetNumber());
+    trans->AddOrderingKey(GetOwnerGUID().GetRawValue());
 
     // Spells and auras are not loaded yet and saving them would wipe the stored ones,
     // but the caller still updates the pet stable, so a slot change or deletion must reach the DB.
     if (m_loading)
     {
         if (mode == PET_SAVE_AS_DELETED)
-            DeleteFromDB(m_charmInfo->GetPetNumber());
+            DeleteFromDB(m_charmInfo->GetPetNumber(), trans);
         else if (mode > PET_SAVE_AS_CURRENT)
         {
             CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_CHAR_PET_SLOT_BY_ID);
             stmt->SetData(0, uint8(mode));
             stmt->SetData(1, GetOwnerGUID().GetCounter());
             stmt->SetData(2, m_charmInfo->GetPetNumber());
-            if (tracked) tracked->Append(stmt);
-            else CharacterDatabase.Execute(stmt);
+            trans->Append(stmt);
         }
 
+        if (!tracked)
+            CharacterDatabase.CommitTransaction(trans);
         return;
     }
 
@@ -547,7 +552,7 @@ void Pet::SavePetToDB(PetSaveMode mode, CharacterDatabaseTransaction transaction
     uint32 curhealth = GetHealth();
     uint32 curmana = GetPower(POWER_MANA);
 
-    CharacterDatabaseTransaction trans = tracked ? tracked : CharacterDatabase.BeginTransaction();
+    // Parent, spellbook, auras and cooldowns form one atomic snapshot.
     // save auras before possibly removing them
     _SaveAuras(trans);
 
@@ -557,14 +562,11 @@ void Pet::SavePetToDB(PetSaveMode mode, CharacterDatabaseTransaction transaction
 
     _SaveSpells(trans);
     GetSpellHistory()->SaveToDB<Pet>(trans);
-    if (!tracked)
-        CharacterDatabase.CommitTransaction(trans);
 
     // current/stable/not_in_slot
     if (mode >= PET_SAVE_AS_CURRENT)
     {
         ObjectGuid::LowType ownerLowGUID = GetOwnerGUID().GetCounter();
-        trans = tracked ? tracked : CharacterDatabase.BeginTransaction();
         // remove current data
 
         CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_CHAR_PET_BY_ID);
@@ -623,20 +625,22 @@ void Pet::SavePetToDB(PetSaveMode mode, CharacterDatabaseTransaction transaction
         stmt->SetData(16, actionBar);
 
         trans->Append(stmt);
-        if (!tracked)
-            CharacterDatabase.CommitTransaction(trans);
     }
     // delete
     else
     {
         RemoveAllAuras();
-        DeleteFromDB(m_charmInfo->GetPetNumber());
+        DeleteFromDB(m_charmInfo->GetPetNumber(), trans);
     }
+
+    if (!tracked)
+        CharacterDatabase.CommitTransaction(trans);
 }
 
-void Pet::DeleteFromDB(ObjectGuid::LowType guidlow)
+void Pet::DeleteFromDB(ObjectGuid::LowType guidlow, CharacterDatabaseTransaction transaction)
 {
-    CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+    CharacterDatabaseTransaction trans = transaction ? transaction : CharacterDatabase.BeginTransaction();
+    trans->AddOrderingKey((uint64(HighGuid::Pet) << 48) | guidlow);
 
     CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_CHAR_PET_BY_ID);
     stmt->SetData(0, guidlow);
@@ -658,7 +662,8 @@ void Pet::DeleteFromDB(ObjectGuid::LowType guidlow)
     stmt->SetData(0, guidlow);
     trans->Append(stmt);
 
-    CharacterDatabase.CommitTransaction(trans);
+    if (!transaction)
+        CharacterDatabase.CommitTransaction(trans);
 }
 
 void Pet::setDeathState(DeathState s, bool /*despawn = false*/)                       // overwrite virtual Creature::setDeathState and Unit::setDeathState

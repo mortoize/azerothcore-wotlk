@@ -7252,6 +7252,7 @@ void Player::SaveToDB(bool create, bool logout)
 
 void Player::SaveToDB(CharacterDatabaseTransaction trans, bool create, bool logout, bool includePet)
 {
+    trans->AddOrderingKey(GetGUID().GetRawValue());
     // delay auto save at any saves (manual, in code, or autosave)
     m_nextSave = sWorld->getIntConfig(CONFIG_INTERVAL_SAVE);
 
@@ -7326,12 +7327,14 @@ void Player::AdditionalSavingAddMask(uint8 mask)
 // fast save function for item/money cheating preventing - save only inventory and money state
 void Player::SaveInventoryAndGoldToDB(CharacterDatabaseTransaction trans)
 {
+    trans->AddOrderingKey(GetGUID().GetRawValue());
     _SaveInventory(trans);
     SaveGoldToDB(trans);
 }
 
 void Player::SaveGoldToDB(CharacterDatabaseTransaction trans)
 {
+    trans->AddOrderingKey(GetGUID().GetRawValue());
     CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_UDP_CHAR_MONEY);
     stmt->SetData(0, GetMoney());
     stmt->SetData(1, GetGUID().GetRawValue());

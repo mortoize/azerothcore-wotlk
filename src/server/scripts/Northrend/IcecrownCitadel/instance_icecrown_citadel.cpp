@@ -18,6 +18,7 @@
 #include "AreaDefines.h"
 #include "Containers.h"
 #include "GameObjectAI.h"
+#include "GameTime.h"
 #include "InstanceMapScript.h"
 #include "InstanceScript.h"
 #include "Map.h"
@@ -33,6 +34,7 @@
 #include "WorldStatePackets.h"
 #include "icecrown_citadel.h"
 #include <array>
+#include <cmath>
 #include <list>
 #include <set>
 #include <sstream>
@@ -368,34 +370,59 @@ std::array<std::array<Position, 3>, 4> const SpiritAlarmPositions =
     { { { -276.07f, 2206.76f, 42.57f, 0.0f }, { -304.44f, 2199.11f, 41.99f, 0.0f }, { -292.82f, 2204.61f, 42.02f, 0.0f } } }
 } };
 
-// Spire Gargoyles, Spire Minions and the Skybreaker/Kor'kron crews fighting on the Rampart of Skulls
+// Use the original DB spawn, not its combat position or localized/faction-swapped name.
 static bool IsRampartOfSkullsFighter(Creature const* creature)
 {
-    if (creature->GetTransport() || creature->GetPositionZ() > 205.0f || creature->GetExactDist2d(-439.0f, 2210.0f) > 150.0f)
+    CreatureData const* data = creature->GetCreatureData();
+    if (!data || !data->dbData || !creature->GetSpawnId() || creature->GetTransport() || data->posZ > 205.0f ||
+        std::hypot(data->posX + 439.0f, data->posY - 2210.0f) > 150.0f)
         return false;
 
-    if (creature->GetEntry() == NPC_SPIRE_GARGOYLE || creature->GetEntry() == NPC_SPIRE_MINION)
-        return true;
-
-    std::string_view const name = creature->GetName();
-    return name.starts_with("Skybreaker ") || name.starts_with("Kor'kron ");
-}
-
-class RespawnEvent : public BasicEvent
-{
-public:
-    explicit RespawnEvent(Creature& owner) : _owner(owner) { }
-
-    bool Execute(uint64 /*eventTime*/, uint32 /*updateTime*/) override
+    // Both faction crews; Spire Frostwyrm and Frenzied Abomination are deliberately not sparring fighters.
+    enum RampartCrew : uint32
     {
-        _owner.RemoveCorpse(false);
-        _owner.Respawn();
-        return true;
+        SkybreakerProtector = 36998,
+        SkybreakerVindicator = 37003,
+        SkybreakerDreadblade = 37004,
+        SkybreakerLuminary = 37016,
+        SkybreakerAssassin = 37017,
+        SkybreakerVicar = 37021,
+        SkybreakerSorcerer = 37026,
+        SkybreakerHierophant = 37027,
+        SkybreakerMarksman = 37144,
+        SkybreakerSummoner = 37148,
+        KorkronStalker = 37028,
+        KorkronPrimalist = 37030,
+        KorkronOracle = 37031,
+        KorkronDefender = 37032,
+        KorkronInvoker = 37033,
+        KorkronVanquisher = 37035
+    };
+    switch (data->id)
+    {
+        case NPC_SPIRE_GARGOYLE:
+        case NPC_SPIRE_MINION:
+        case SkybreakerProtector:
+        case SkybreakerVindicator:
+        case SkybreakerDreadblade:
+        case SkybreakerLuminary:
+        case SkybreakerAssassin:
+        case SkybreakerVicar:
+        case SkybreakerSorcerer:
+        case SkybreakerHierophant:
+        case SkybreakerMarksman:
+        case SkybreakerSummoner:
+        case KorkronStalker:
+        case KorkronPrimalist:
+        case KorkronOracle:
+        case KorkronDefender:
+        case KorkronInvoker:
+        case KorkronVanquisher:
+            return true;
+        default:
+            return false;
     }
-
-private:
-    Creature& _owner;
-};
+}
 
 class DelayedCastMincharEvent : public BasicEvent
 {
@@ -780,8 +807,42 @@ public:
             if (!creature)
                 return;
 
-            if (IsRampartOfSkullsFighter(creature) && !creature->GetLootRecipient())
-                creature->m_Events.AddEventAtOffset(new RespawnEvent(*creature), 3s);
+            if (IsRampartOfSkullsFighter(creature) && !creature->hasLootRecipient())
+            {
+                ObjectGuid const guid = creature->GetGUID();
+                auto const spawnId = creature->GetSpawnId();
+                // Unit::setDeathState notifies us before Creature computes its normal respawn deadline.
+                // Run after that call and persist the short deadline even if the corpse/grid disappears.
+                instance->Events.AddEventAtOffset(
+                    [map = instance, guid, spawnId]
+                    {
+                        if (Creature* fighter = map->GetCreature(guid))
+                        {
+                            if (fighter->IsAlive())
+                                return;
+                            fighter->SetRespawnTime(3);
+                            fighter->SaveRespawnTime();
+                        }
+                        else
+                        {
+                            time_t deadline = GameTime::GetGameTime().count() + 3;
+                            map->SaveCreatureRespawnTime(spawnId, deadline);
+                        }
+                    },
+                    0ms);
+                // A map-owned timer continues when an inactive corpse drops out of creature updates.
+                // Missing objects are recreated by the normal DB spawn queue, never by SummonCreature.
+                instance->Events.AddEventAtOffset(
+                    [map = instance, guid]
+                    {
+                        if (Creature* fighter = map->GetCreature(guid); fighter && !fighter->IsAlive())
+                        {
+                            fighter->RemoveCorpse(false);
+                            fighter->Respawn();
+                        }
+                    },
+                    3s);
+            }
 
             switch (creature->GetEntry())
             {

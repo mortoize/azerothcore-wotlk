@@ -18,11 +18,8 @@
 #include "CreatureAISelector.h"
 #include "Creature.h"
 #include "CreatureAIFactory.h"
-
-#include "MovementGenerator.h"
-
 #include "GameObject.h"
-
+#include "MovementGenerator.h"
 #include "ScriptMgr.h"
 
 namespace FactorySelector
@@ -92,7 +89,7 @@ namespace FactorySelector
     {
         MovementGeneratorType type = IDLE_MOTION_TYPE;
         if (Creature* creature = unit->ToCreature())
-            if (!creature->GetCharmerOrOwnerPlayerOrPlayerItself())
+            if (!creature->IsPet() && !creature->GetCharmerOrOwnerPlayerOrPlayerItself())
                 type = creature->GetDefaultMovementType();
 
         MovementGeneratorCreator const* mv_factory = sMovementGeneratorRegistry->GetRegistryItem(type);
