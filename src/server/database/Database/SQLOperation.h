@@ -27,7 +27,8 @@ enum SQLElementDataType
 {
     SQL_ELEMENT_RAW,
     SQL_ELEMENT_PREPARED,
-    SQL_ELEMENT_GUARD
+    SQL_ELEMENT_GUARD,
+    SQL_ELEMENT_RAW_GUARD
 };
 
 //- The element

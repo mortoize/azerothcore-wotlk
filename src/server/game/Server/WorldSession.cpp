@@ -598,7 +598,7 @@ bool WorldSession::Update(uint32 diff, PacketFilter& updater)
 
     FlushDeferredFarTeleportPackets();
 
-    while (m_Socket && _recvQueue.next(packet, updater))
+    while (m_Socket && CanPersistPlayer() && _recvQueue.next(packet, updater))
     {
         std::size_t const packetSize = packet->size();
         OpcodeClient opcode = static_cast<OpcodeClient>(packet->GetOpcode());
@@ -943,6 +943,8 @@ void WorldSession::FinalizeTrackedLogout()
 
 void WorldSession::LogoutPlayer(bool save, bool redirecting)
 {
+    save = save && CanPersistPlayer();
+
     if (_trackedLogoutPrepared)
         return;
 
@@ -1182,6 +1184,12 @@ void WorldSession::KickPlayer(std::string const& reason, bool setKicked)
 
     if (setKicked)
         SetKicked(true); // pussywizard: the session won't be left ingame for 60 seconds and to also kick offline session
+}
+
+void WorldSession::DisconnectWithoutSaving(std::string const& reason)
+{
+    _discardPlayerSave = true;
+    KickPlayer(reason);
 }
 
 bool WorldSession::ValidateHyperlinksAndMaybeKick(std::string_view str)

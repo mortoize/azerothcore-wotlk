@@ -33,7 +33,24 @@ public:
     PreparedStatementBase const* Statement() const { return std::get<PreparedStatementBase*>(m_queries.at(0).element); }
     std::string Raw() const { return std::get<std::string>(m_queries.at(1).element); }
 };
-}  // namespace
+} // namespace
+
+TEST(TransactionSnapshot, DynamicSchemaGuardRetainsItsConditionAcrossClones)
+{
+    InspectableTransaction original;
+    original.AppendGuard("SELECT guid FROM `realm_0`.`example` WHERE guid=7 FOR UPDATE");
+    original.Append("DELETE FROM `realm_0`.`example` WHERE guid=7");
+    original.AddOrderingKey(7);
+    InspectableTransaction retry;
+    original.CopyTo(retry);
+    original.Cleanup();
+    ASSERT_EQ(retry.GetSize(), 2u);
+    EXPECT_EQ(retry.Element(0).type, SQL_ELEMENT_RAW_GUARD);
+    EXPECT_EQ(std::get<std::string>(retry.Element(0).element),
+              "SELECT guid FROM `realm_0`.`example` WHERE guid=7 FOR UPDATE");
+    EXPECT_EQ(retry.Element(1).type, SQL_ELEMENT_RAW);
+    EXPECT_EQ(retry.GetOrderingKeys(), (std::vector<uint64>{7}));
+}
 TEST(TransactionSnapshot, RetryKeepsOwnedBindingsAfterOriginalBatchCleanup)
 {
     InspectableTransaction original;
