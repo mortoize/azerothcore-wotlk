@@ -33,6 +33,7 @@
 #include "WorldStateDefines.h"
 #include "WorldStatePackets.h"
 #include "icecrown_citadel.h"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <list>
@@ -422,6 +423,15 @@ static bool IsRampartOfSkullsFighter(Creature const* creature)
         default:
             return false;
     }
+}
+
+// Runtime low GUIDs are generated monotonically on this map. A queued corpse callback must not
+// overwrite a replacement's respawn deadline, including a replacement already killed by a player.
+static bool HasNewerRampartSpawn(Map* map, Creature const* creature)
+{
+    auto const [begin, end] = map->GetCreatureBySpawnIdStore().equal_range(creature->GetSpawnId());
+    return std::any_of(begin, end, [creature](auto const& spawn)
+                       { return spawn.second->GetGUID().GetCounter() > creature->GetGUID().GetCounter(); });
 }
 
 class DelayedCastMincharEvent : public BasicEvent
@@ -820,6 +830,11 @@ public:
                         {
                             if (fighter->IsAlive())
                                 return;
+                            if (HasNewerRampartSpawn(map, fighter))
+                            {
+                                fighter->AddObjectToRemoveList();
+                                return;
+                            }
                             fighter->SetRespawnTime(3);
                             fighter->SaveRespawnTime();
                         }
@@ -837,6 +852,11 @@ public:
                     {
                         if (Creature* fighter = map->GetCreature(guid); fighter && !fighter->IsAlive())
                         {
+                            if (HasNewerRampartSpawn(map, fighter))
+                            {
+                                fighter->AddObjectToRemoveList();
+                                return;
+                            }
                             fighter->RemoveCorpse(false);
                             fighter->Respawn();
                         }
