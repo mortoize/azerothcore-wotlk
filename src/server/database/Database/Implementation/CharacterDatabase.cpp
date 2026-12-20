@@ -651,16 +651,44 @@ void CharacterDatabaseConnection::DoPrepareStatements()
     PrepareStatement(CHAR_INS_CHAT_FILTER_WORD, "INSERT INTO chat_filter (Word) VALUES (?)", CONNECTION_SYNCH);
     PrepareStatement(CHAR_DEL_CHAT_FILTER_WORD, "DELETE FROM chat_filter WHERE Word = ?", CONNECTION_SYNCH);
 
-    // Character settings
-    PrepareStatement(CHAR_SEL_MANAGED_CHARACTER_IDENTITY, "SELECT c.guid,c.account,s.data FROM (SELECT 1) anchor LEFT JOIN characters c ON c.guid=? LEFT JOIN character_settings s ON s.guid=c.guid AND s.source=?", CONNECTION_ASYNC);
-    PrepareStatement(CHAR_GUARD_MANAGED_CHARACTER, "SELECT c.guid FROM characters c JOIN character_settings s ON s.guid=c.guid AND s.source=? WHERE c.guid=? AND c.account=? AND TRIM(s.data)=? FOR UPDATE", CONNECTION_ASYNC);
-    PrepareStatement(CHAR_INS_MANAGED_SAVE_RECEIPT, "INSERT INTO managed_session_save_receipts (save_token,guid,saved_at) VALUES (?,?,UTC_TIMESTAMP())", CONNECTION_ASYNC);
-    PrepareStatement(CHAR_SEL_MANAGED_SAVE_RECEIPT, "SELECT r.save_token FROM (SELECT 1) anchor LEFT JOIN managed_session_save_receipts r ON r.save_token=?", CONNECTION_ASYNC);
-    PrepareStatement(CHAR_SEL_MANAGED_CHARACTER_BATCH, "SELECT c.guid,c.account,c.name,c.race,c.class,c.level,c.online,c.map,c.zone,c.position_x,c.position_y,c.position_z,c.orientation,s.data FROM (SELECT 1) anchor LEFT JOIN characters c ON c.account IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) LEFT JOIN character_settings s ON s.guid=c.guid AND s.source=? ORDER BY c.guid", CONNECTION_ASYNC);
-    PrepareStatement(CHAR_INS_MANAGED_CHARACTER_IDENTITY, "INSERT INTO character_settings (guid,source,data) VALUES (?,?,?) ON DUPLICATE KEY UPDATE data=data", CONNECTION_ASYNC);
+    PrepareStatement(CHAR_GUARD_CHARACTER_ADMISSION, "SELECT guid FROM characters WHERE guid=? FOR UPDATE",
+                     CONNECTION_ASYNC);
 
-    PrepareStatement(CHAR_SEL_CHAR_SETTINGS, "SELECT source, data FROM character_settings WHERE guid = ?", CONNECTION_BOTH);
-    PrepareStatement(CHAR_REP_CHAR_SETTINGS, "REPLACE INTO character_settings (guid, source, data) VALUES (?, ?, ?)", CONNECTION_ASYNC);
+    // Character settings
+    PrepareStatement(CHAR_SEL_MANAGED_CHARACTER_IDENTITY,
+                     "SELECT c.guid,c.account,s.data FROM (SELECT 1) anchor LEFT JOIN characters c ON c.guid=? LEFT "
+                     "JOIN character_settings s ON s.guid=c.guid AND s.source=?",
+                     CONNECTION_ASYNC);
+    PrepareStatement(CHAR_GUARD_MANAGED_CHARACTER,
+                     "SELECT c.guid FROM characters c JOIN character_settings s ON s.guid=c.guid AND s.source=? WHERE "
+                     "c.guid=? AND c.account=? AND TRIM(s.data)=? FOR UPDATE",
+                     CONNECTION_ASYNC);
+    PrepareStatement(
+        CHAR_INS_MANAGED_SAVE_RECEIPT,
+        "INSERT INTO managed_session_save_receipts (save_token,guid,saved_at) VALUES (?,?,UTC_TIMESTAMP())",
+        CONNECTION_ASYNC);
+    PrepareStatement(
+        CHAR_SEL_MANAGED_SAVE_RECEIPT,
+        "SELECT r.save_token FROM (SELECT 1) anchor LEFT JOIN managed_session_save_receipts r ON r.save_token=?",
+        CONNECTION_ASYNC);
+    PrepareStatement(CHAR_SEL_MANAGED_CHARACTER_BATCH,
+                     "SELECT "
+                     "c.guid,c.account,c.name,c.race,c.class,c.level,c.online,c.map,c.zone,c.position_x,c.position_y,c."
+                     "position_z,c.orientation,s.data FROM (SELECT 1) anchor LEFT JOIN characters c ON c.account IN "
+                     "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,"
+                     "?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?"
+                     ",?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) LEFT JOIN character_settings s "
+                     "ON s.guid=c.guid AND s.source=? ORDER BY c.guid",
+                     CONNECTION_ASYNC);
+    PrepareStatement(
+        CHAR_INS_MANAGED_CHARACTER_IDENTITY,
+        "INSERT INTO character_settings (guid,source,data) VALUES (?,?,?) ON DUPLICATE KEY UPDATE data=data",
+        CONNECTION_ASYNC);
+
+    PrepareStatement(CHAR_SEL_CHAR_SETTINGS, "SELECT source, data FROM character_settings WHERE guid = ?",
+                     CONNECTION_BOTH);
+    PrepareStatement(CHAR_REP_CHAR_SETTINGS, "REPLACE INTO character_settings (guid, source, data) VALUES (?, ?, ?)",
+                     CONNECTION_ASYNC);
     PrepareStatement(CHAR_DEL_CHAR_SETTINGS, "DELETE FROM character_settings WHERE guid = ?", CONNECTION_ASYNC);
 
     // Instance saved data. Stores the states of gameobjects in instances to be loaded on server start

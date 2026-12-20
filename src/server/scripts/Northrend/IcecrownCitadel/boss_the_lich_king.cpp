@@ -1230,6 +1230,8 @@ public:
         {
             switch (type)
             {
+                case DATA_LK_PHASE:
+                    return _phase;
                 case DATA_PLAGUE_STACK:
                     return _necroticPlagueStack;
                 case DATA_VILE:

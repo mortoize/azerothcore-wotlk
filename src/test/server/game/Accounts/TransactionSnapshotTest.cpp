@@ -57,6 +57,22 @@ TEST(TransactionSnapshot, RetryKeepsOwnedBindingsAfterOriginalBatchCleanup)
     EXPECT_EQ("UPDATE example SET value=1", retry.Raw());
 }
 
+TEST(TransactionSnapshot, AdmissionLifetimeSurvivesEveryOwnedRetryAndReleasesAfterCleanup)
+{
+    auto lifetime = std::make_shared<int>(42);
+    std::weak_ptr<int> observed = lifetime;
+    InspectableTransaction original;
+    original.Append("SELECT 1");
+    original.KeepAlive(lifetime);
+    lifetime.reset();
+    InspectableTransaction retry;
+    original.CopyTo(retry);
+    original.Cleanup();
+    EXPECT_FALSE(observed.expired());
+    retry.Cleanup();
+    EXPECT_TRUE(observed.expired());
+}
+
 TEST(TransactionSnapshot, RetryKeepsIdentityGuardBeforeWrites)
 {
     InspectableTransaction original;

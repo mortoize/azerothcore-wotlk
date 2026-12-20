@@ -17,6 +17,7 @@
 
 #include "AccountMgr.h"
 #include "AchievementMgr.h"
+#include "CharacterAdmissionMgr.h"
 #include "Chat.h"
 #include "CommandScript.h"
 #include "DBCStores.h"
@@ -221,6 +222,17 @@ public:
             return;
         }
 
+        CharacterAdmissionMgr::Ticket admission;
+        if (CharacterAdmissionMgr::Instance().IsActive())
+        {
+            admission = CharacterAdmissionMgr::Instance().BeginAccountChange(delInfo.accountId);
+            if (!admission || !CharacterAdmissionMgr::Instance().CanChange(delInfo.lowGuid))
+            {
+                handler->SendSysMessage("Character or account has an active admission.");
+                return;
+            }
+        }
+
         // check character count
         uint32 charcount = AccountMgr::GetCharactersCount(delInfo.accountId);
         if (charcount >= sWorld->getIntConfig(CONFIG_CHARACTERS_PER_REALM))
@@ -239,7 +251,11 @@ public:
         stmt->SetData(0, delInfo.name);
         stmt->SetData(1, delInfo.accountId);
         stmt->SetData(2, delInfo.lowGuid);
-        CharacterDatabase.Execute(stmt);
+        CharacterDatabaseTransaction transaction = CharacterDatabase.BeginTransaction();
+        transaction->AddOrderingKey(ObjectGuid::Create<HighGuid::Player>(delInfo.lowGuid).GetRawValue());
+        transaction->KeepAlive(admission);
+        transaction->Append(stmt);
+        CharacterDatabase.CommitTransaction(transaction);
 
         stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHARACTER_NAME_DATA);
         stmt->SetData(0, delInfo.lowGuid);
@@ -1073,6 +1089,20 @@ public:
 
         if (uint32 accountId = AccountMgr::GetId(accountName))
         {
+            CharacterAdmissionMgr::Ticket destination;
+            CharacterAdmissionMgr::Ticket source;
+            if (CharacterAdmissionMgr::Instance().IsActive())
+            {
+                destination = CharacterAdmissionMgr::Instance().BeginAccountChange(accountId);
+                uint32 const sourceAccount = sCharacterCache->GetCharacterAccountIdByGuid(player->GetGUID());
+                source = CharacterAdmissionMgr::Instance().BeginAccountChange(sourceAccount);
+                if (!destination || !source ||
+                    !CharacterAdmissionMgr::Instance().CanChange(player->GetGUID().GetCounter()))
+                {
+                    handler->SendErrorMessage("Character or account has an active admission.");
+                    return false;
+                }
+            }
             if (AccountMgr::GetCharactersCount(accountId) >= sWorld->getIntConfig(CONFIG_CHARACTERS_PER_REALM))
             {
                 handler->SendErrorMessage(LANG_ACCOUNT_CHARACTER_LIST_FULL, accountName, accountId);
@@ -1091,9 +1121,9 @@ public:
                 player->GetConnectedPlayer()->GetSession()->KickPlayer("CMD char changeaccount");
             }
 
-            CharacterDatabase.Query("UPDATE characters SET account = {} WHERE guid = {}", accountId, player->GetGUID().GetCounter());
+            CharacterDatabase.Query("UPDATE characters SET account = {} WHERE guid = {}", accountId,
+                                    player->GetGUID().GetCounter());
             sCharacterCache->UpdateCharacterAccountId(player->GetGUID(), accountId);
-
         }
         else
         {

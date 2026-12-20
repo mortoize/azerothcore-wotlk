@@ -16,6 +16,7 @@
  */
 
 #include "MailMgr.h"
+#include "CharacterAdmissionMgr.h"
 #include "CharacterCache.h"
 #include "Common.h"
 #include "DatabaseEnv.h"
@@ -147,9 +148,15 @@ void MailMgr::RecountMailCount(ObjectGuid::LowType receiverLow)
 
 void MailMgr::DeleteEmptyExpiredMail(uint32 mailId, ObjectGuid::LowType receiverLow)
 {
+    if (!CharacterAdmissionMgr::Instance().CanLoad(receiverLow))
+        return;
+
     CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_MAIL_BY_ID);
     stmt->SetData(0, mailId);
-    CharacterDatabase.Execute(stmt);
+    auto transaction = CharacterDatabase.BeginTransaction();
+    transaction->AddOrderingKey(ObjectGuid::Create<HighGuid::Player>(receiverLow).GetRawValue());
+    transaction->Append(stmt);
+    CharacterDatabase.CommitTransaction(transaction);
 
     OnMailDeleted(receiverLow);
 }
@@ -203,7 +210,10 @@ void MailMgr::ReturnOrDeleteOldMails(bool serverUp)
         if (serverUp)
             player = ObjectAccessor::FindPlayerByLowGUID(m->receiver);
 
-        if (player) // don't modify mails of a logged in player
+        bool const returnsToSender =
+            has_items && m->IsSentByPlayer() && !m->IsSentByGM() && !m->IsCODPayment() && !m->IsReturnedMail();
+        if (player || !CharacterAdmissionMgr::Instance().CanLoad(m->receiver) ||
+            (returnsToSender && !CharacterAdmissionMgr::Instance().CanLoad(m->sender)))
         {
             delete m;
             continue;
@@ -211,6 +221,9 @@ void MailMgr::ReturnOrDeleteOldMails(bool serverUp)
 
         // Keep each mail's correlated writes atomic
         CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+        trans->AddOrderingKey(ObjectGuid::Create<HighGuid::Player>(m->receiver).GetRawValue());
+        if (returnsToSender)
+            trans->AddOrderingKey(ObjectGuid::Create<HighGuid::Player>(m->sender).GetRawValue());
 
         // Delete or return mail
         if (has_items)

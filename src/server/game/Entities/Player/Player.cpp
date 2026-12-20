@@ -32,6 +32,7 @@
 #include "CellImpl.h"
 #include "Channel.h"
 #include "ChannelMgr.h"
+#include "CharacterAdmissionMgr.h"
 #include "CharacterCache.h"
 #include "CharacterDatabaseCleaner.h"
 #include "CharmInfo.h"
@@ -494,6 +495,16 @@ void Player::CleanupsBeforeDelete(bool finalCleanup)
 
 bool Player::Create(ObjectGuid::LowType guidlow, CharacterCreateInfo* createInfo)
 {
+    if (CharacterAdmissionMgr::Instance().IsActive())
+    {
+        if (!GetSession())
+            return false;
+
+        _creationAdmission = CharacterAdmissionMgr::Instance().BeginAccountChange(GetSession()->GetAccountId());
+        if (!_creationAdmission)
+            return false;
+    }
+
     // FIXME: outfitId not used in player creating
     /// @todo: need more checks against packet modifications
     // should check that skin, face, hair* are valid via DBC per race/class
@@ -4017,6 +4028,13 @@ bool Player::HasActiveSpell(uint32 spell) const
  */
 void Player::DeleteFromDB(ObjectGuid::LowType lowGuid, uint32 accountId, bool updateRealmChars, bool deleteFinally)
 {
+    if (!CharacterAdmissionMgr::Instance().CanChange(lowGuid) ||
+        !CharacterAdmissionMgr::Instance().CanChangeAccount(accountId))
+    {
+        LOG_WARN("entities.player", "Character {} deletion waits for active admission", lowGuid);
+        return;
+    }
+
     // for not existed account avoid update realm
     if (!accountId)
         updateRealmChars = false;

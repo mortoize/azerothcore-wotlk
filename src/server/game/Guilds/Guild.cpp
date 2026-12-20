@@ -18,6 +18,7 @@
 #include "Guild.h"
 #include "Bag.h"
 #include "CalendarMgr.h"
+#include "CharacterAdmissionMgr.h"
 #include "CharacterCache.h"
 #include "Chat.h"
 #include "Config.h"
@@ -2285,6 +2286,10 @@ void Guild::MassInviteToEvent(WorldSession* session, uint32 minLevel, uint32 max
 // Members handling
 bool Guild::AddMember(ObjectGuid guid, uint8 rankId)
 {
+    auto& admissions = CharacterAdmissionMgr::Instance();
+    auto admission = admissions.BeginLoad(guid.GetCounter(), sCharacterCache->GetCharacterAccountIdByGuid(guid));
+    if (admissions.IsActive() && !admission)
+        return false;
     Player* player = ObjectAccessor::FindConnectedPlayer(guid);
     // Player cannot be in guild
     if (player)
@@ -2354,8 +2359,14 @@ bool Guild::AddMember(ObjectGuid guid, uint8 rankId)
         sCharacterCache->UpdateCharacterGuildId(guid, m_id);
     }
 
-    CharacterDatabaseTransaction trans(nullptr);
+    CharacterDatabaseTransaction trans = admission ? CharacterDatabase.BeginTransaction() : nullptr;
     member.SaveToDB(trans);
+    if (trans)
+    {
+        trans->AddOrderingKey(guid.GetRawValue());
+        trans->KeepAlive(admission);
+        CharacterDatabase.CommitTransaction(trans);
+    }
 
     _UpdateAccountsNumber();
     _LogEvent(GUILD_EVENT_LOG_JOIN_GUILD, guid);

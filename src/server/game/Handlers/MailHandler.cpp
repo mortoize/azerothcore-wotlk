@@ -16,9 +16,9 @@
  */
 
 #include "AccountMgr.h"
-#include "Chat.h"
-#include "RBAC.h"
+#include "CharacterAdmissionMgr.h"
 #include "CharacterCache.h"
+#include "Chat.h"
 #include "DBCStores.h"
 #include "DatabaseEnv.h"
 #include "GameTime.h"
@@ -30,6 +30,7 @@
 #include "ObjectMgr.h"
 #include "Opcodes.h"
 #include "Player.h"
+#include "RBAC.h"
 #include "ScriptMgr.h"
 #include "WorldPacket.h"
 #include "WorldSession.h"
@@ -136,10 +137,18 @@ void WorldSession::HandleSendMail(WorldPacket& recvData)
         receiverGuid = sCharacterCache->GetCharacterGuidByName(receiver);
     }
 
+    if (!CharacterAdmissionMgr::Instance().CanLoad(receiverGuid.GetCounter()))
+    {
+        player->SendMailResult(0, MAIL_SEND, MAIL_ERR_RECIPIENT_NOT_FOUND);
+        return;
+    }
+
     if (!receiverGuid)
     {
-        LOG_DEBUG("network.opcode", "Player {} is sending mail to {} (GUID: not existed!) with subject {} and body {} includes {} items, {} copper and {} COD copper with unk1 = {}, unk2 = {}",
-            player->GetGUID().ToString(), receiver, subject, body, items_count, money, COD, unk1, unk2);
+        LOG_DEBUG("network.opcode",
+                  "Player {} is sending mail to {} (GUID: not existed!) with subject {} and body {} includes {} items, "
+                  "{} copper and {} COD copper with unk1 = {}, unk2 = {}",
+                  player->GetGUID().ToString(), receiver, subject, body, items_count, money, COD, unk1, unk2);
         player->SendMailResult(0, MAIL_SEND, MAIL_ERR_RECIPIENT_NOT_FOUND);
         return;
     }

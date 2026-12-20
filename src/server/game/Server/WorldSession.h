@@ -299,6 +299,7 @@ enum CharterTypes
 };
 
 class MailLoginTicket;
+class CharacterAdmissionTicket;
 
 class LoginQueryHolder : public CharacterDatabaseQueryHolder
 {
@@ -310,11 +311,13 @@ public:
     uint32 GetAccountId() const { return _accountId; }
     std::shared_ptr<MailLoginTicket> const& GetMailLoginTicket() const { return _mailLoginTicket; }
     bool Initialize();
+    bool AdmissionValid() const;
 
 private:
     uint32 _accountId;
     ObjectGuid _guid;
     std::shared_ptr<MailLoginTicket> _mailLoginTicket;
+    std::shared_ptr<CharacterAdmissionTicket> _characterAdmission;
 };
 
 constexpr Seconds PLAY_TIME_LIMIT_APPROACHING_PARTIAL = Hours(2) + Minutes(30);
@@ -404,6 +407,7 @@ protected:
 
     /// Server side data
     uint32 CharCount = 0;
+    std::shared_ptr<CharacterAdmissionTicket> Admission;
 };
 
 struct CharacterRenameInfo

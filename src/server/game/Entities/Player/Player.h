@@ -55,6 +55,7 @@ class AchievementMgr;
 class ReputationMgr;
 class Channel;
 class CharacterCreateInfo;
+class CharacterAdmissionTicket;
 class Creature;
 class DynamicObject;
 class Group;
@@ -3098,6 +3099,7 @@ private:
 
     PlayerSettingMap m_charSettingsMap;
 
+    std::shared_ptr<CharacterAdmissionTicket> _creationAdmission;
     Seconds m_creationTime;
 
     bool _expectingChangeTransport;

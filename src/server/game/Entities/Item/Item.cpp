@@ -419,8 +419,22 @@ void Item::SaveToDB(CharacterDatabaseTransaction trans)
 
 bool Item::LoadFromDB(ObjectGuid::LowType guid, ObjectGuid owner_guid, Field* fields, uint32 entry)
 {
-    //                                                    0                1      2         3        4      5             6                 7           8           9    10
-    //result = CharacterDatabase.Query("SELECT creatorGuid, giftCreatorGuid, count, duration, charges, flags, enchantments, randomPropertyId, durability, playedTime, text FROM item_instance WHERE guid = '{}'", guid);
+    return LoadFields(guid, owner_guid, fields, entry, false);
+}
+
+bool Item::LoadForInspection(ObjectGuid::LowType guid, ObjectGuid ownerGuid, Field* fields, uint32 entry)
+{
+    return LoadFields(guid, ownerGuid, fields, entry, true);
+}
+
+bool Item::LoadFields(ObjectGuid::LowType guid, ObjectGuid owner_guid, Field* fields, uint32 entry, bool inspect)
+{
+    if (!guid || !fields)
+        return false;
+
+    //                                                    0                1      2         3        4      5 6 7 8 9 10
+    // result = CharacterDatabase.Query("SELECT creatorGuid, giftCreatorGuid, count, duration, charges, flags,
+    // enchantments, randomPropertyId, durability, playedTime, text FROM item_instance WHERE guid = '{}'", guid);
 
     // create item before any checks for store correct guid
     // and allow use "FSetState(ITEM_REMOVED); SaveToDB();" for deleting item from DB
@@ -463,9 +477,18 @@ bool Item::LoadFromDB(ObjectGuid::LowType guid, ObjectGuid owner_guid, Field* fi
             if (Optional<int32> charges = Acore::StringTo<int32>(tokens[i]))
                 SetSpellCharges(i, *charges);
             else
-                LOG_ERROR("entities.item", "Invalid charge info '{}' for item {}, charge data not loaded.", tokens.at(i), GetGUID().ToString());
+            {
+                if (inspect)
+                    return false;
+
+                LOG_ERROR("entities.item", "Invalid charge info '{}' for item {}, charge data not loaded.",
+                          tokens.at(i), GetGUID().ToString());
+            }
         }
     }
+
+    if (inspect && tokens.size() != MAX_ITEM_PROTO_SPELLS)
+        return false;
 
     SetUInt32Value(ITEM_FIELD_FLAGS, fields[5].Get<uint32>());
     // Remove bind flag for items vs NO_BIND set
@@ -477,9 +500,14 @@ bool Item::LoadFromDB(ObjectGuid::LowType guid, ObjectGuid owner_guid, Field* fi
 
     std::string enchants = fields[6].Get<std::string>();
 
-    if (!_LoadIntoDataField(fields[6].Get<std::string>(), ITEM_FIELD_ENCHANTMENT_1_1, MAX_ENCHANTMENT_SLOT * MAX_ENCHANTMENT_OFFSET))
+    if (!_LoadIntoDataField(fields[6].Get<std::string>(), ITEM_FIELD_ENCHANTMENT_1_1,
+                            MAX_ENCHANTMENT_SLOT * MAX_ENCHANTMENT_OFFSET))
     {
-        LOG_WARN("entities.item", "Invalid enchantment data '{}' for item {}. Forcing partial load.", fields[6].Get<std::string>(), GetGUID().ToString());
+        if (inspect)
+            return false;
+
+        LOG_WARN("entities.item", "Invalid enchantment data '{}' for item {}. Forcing partial load.",
+                 fields[6].Get<std::string>(), GetGUID().ToString());
     }
 
     SetInt32Value(ITEM_FIELD_RANDOM_PROPERTIES_ID, fields[7].Get<int16>());
@@ -502,9 +530,13 @@ bool Item::LoadFromDB(ObjectGuid::LowType guid, ObjectGuid owner_guid, Field* fi
     SetUInt32Value(ITEM_FIELD_CREATE_PLAYED_TIME, fields[9].Get<uint32>());
     SetText(fields[10].Get<std::string>());
 
-    if (need_save)                                           // normal item changed state set not work at loading
+    if (inspect && need_save)
+        return false;
+
+    if (need_save)  // normal item changed state set not work at loading
     {
-        CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_ITEM_INSTANCE_ON_LOAD);
+        CharacterDatabasePreparedStatement* stmt =
+            CharacterDatabase.GetPreparedStatement(CHAR_UPD_ITEM_INSTANCE_ON_LOAD);
         stmt->SetData(0, GetUInt32Value(ITEM_FIELD_DURATION));
         stmt->SetData(1, GetUInt32Value(ITEM_FIELD_FLAGS));
         stmt->SetData(2, GetUInt32Value(ITEM_FIELD_DURABILITY));

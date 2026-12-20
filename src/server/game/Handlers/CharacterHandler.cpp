@@ -21,6 +21,7 @@
 #include "AuctionHouseMgr.h"
 #include "Battleground.h"
 #include "CalendarMgr.h"
+#include "CharacterAdmissionMgr.h"
 #include "CharacterCache.h"
 #include "CharacterPackets.h"
 #include "Chat.h"
@@ -65,7 +66,12 @@
 #include "WorldSessionMgr.h"
 
 LoginQueryHolder::LoginQueryHolder(uint32 accountId, ObjectGuid guid)
-    : _accountId(accountId), _guid(guid), _mailLoginTicket(sMailMgr->BeginLogin(guid.GetCounter())) { }
+    : _accountId(accountId),
+      _guid(guid),
+      _mailLoginTicket(sMailMgr->BeginLogin(guid.GetCounter())),
+      _characterAdmission(CharacterAdmissionMgr::Instance().BeginLoad(guid.GetCounter(), accountId))
+{
+}
 
 LoginQueryHolder::~LoginQueryHolder()
 {
@@ -73,8 +79,16 @@ LoginQueryHolder::~LoginQueryHolder()
         _mailLoginTicket->Cancel();
 }
 
+bool LoginQueryHolder::AdmissionValid() const
+{
+    return !CharacterAdmissionMgr::Instance().IsActive() || (_characterAdmission && _characterAdmission->Valid());
+}
+
 bool LoginQueryHolder::Initialize()
 {
+    if (!AdmissionValid())
+        return false;
+
     if (!_mailLoginTicket || !_mailLoginTicket->IsLoading())
         return false;
 
@@ -285,17 +299,20 @@ void WorldSession::HandleCharCreateOpcode(WorldPacket& recvData)
     }
 
     std::shared_ptr<CharacterCreateInfo> createInfo = std::make_shared<CharacterCreateInfo>();
+    if (CharacterAdmissionMgr::Instance().IsActive())
+    {
+        createInfo->Admission = CharacterAdmissionMgr::Instance().BeginAccountChange(GetAccountId());
+        if (!createInfo->Admission)
+        {
+            recvData.rfinish();
+            SendCharCreate(CHAR_CREATE_ERROR);
+            return;
+        }
+    }
 
-    recvData >> createInfo->Name
-             >> createInfo->Race
-             >> createInfo->Class
-             >> createInfo->Gender
-             >> createInfo->Skin
-             >> createInfo->Face
-             >> createInfo->HairStyle
-             >> createInfo->HairColor
-             >> createInfo->FacialHair
-             >> createInfo->OutfitId;
+    recvData >> createInfo->Name >> createInfo->Race >> createInfo->Class >> createInfo->Gender >> createInfo->Skin >>
+        createInfo->Face >> createInfo->HairStyle >> createInfo->HairColor >> createInfo->FacialHair >>
+        createInfo->OutfitId;
 
     if (!HasPermission(rbac::RBAC_PERM_SKIP_CHECK_CHARACTER_CREATION_TEAMMASK))
     {
@@ -467,7 +484,8 @@ void WorldSession::HandleCharCreateOpcode(WorldPacket& recvData)
         bool allowTwoSideAccounts = !sWorld->IsPvPRealm() || sWorld->getBoolConfig(CONFIG_ALLOW_TWO_SIDE_ACCOUNTS) || HasPermission(rbac::RBAC_PERM_TWO_SIDE_CHARACTER_CREATION);
         uint32 skipCinematics = sWorld->getIntConfig(CONFIG_SKIP_CINEMATICS);
 
-        std::function<void(PreparedQueryResult)> finalizeCharacterCreation = [this, createInfo](PreparedQueryResult result)
+        std::function<void(PreparedQueryResult)> finalizeCharacterCreation =
+            [this, createInfo](PreparedQueryResult result)
         {
             if (PlayerLoading() || GetPlayer())
             {
@@ -628,20 +646,34 @@ void WorldSession::HandleCharCreateOpcode(WorldPacket& recvData)
             stmt->SetData(2, realm.Id.Realm);
             trans->Append(stmt);
 
+            trans->AddOrderingKey(GetAccountId());
+            trans->KeepAlive(createInfo->Admission);
+            characterTransaction->KeepAlive(createInfo->Admission);
             LoginDatabase.CommitTransaction(trans);
 
-            AddTransactionCallback(CharacterDatabase.AsyncCommitTransaction(characterTransaction)).AfterComplete([this, newChar = std::move(newChar)](bool success)
-            {
-                if (success)
-                {
-                    LOG_INFO("entities.player.character", "Account: {} (IP: {}) Create Character: {} {}", GetAccountId(), GetRemoteAddress(), newChar->GetName(), newChar->GetGUID().ToString());
-                    sScriptMgr->OnPlayerCreate(newChar.get());
-                    sCharacterCache->AddCharacterCacheEntry(newChar->GetGUID(), GetAccountId(), newChar->GetName(), newChar->getGender(), newChar->getRace(), newChar->getClass(), newChar->GetLevel());
-                    SendCharCreate(CHAR_CREATE_SUCCESS);
-                }
-                else
-                    SendCharCreate(CHAR_CREATE_ERROR);
-            });
+            AddTransactionCallback(CharacterDatabase.AsyncCommitTransaction(characterTransaction))
+                .AfterComplete(
+                    [this, newChar = std::move(newChar), admission = createInfo->Admission](bool success)
+                    {
+                        if (admission && !admission->Valid())
+                        {
+                            SendCharCreate(CHAR_CREATE_ERROR);
+                            return;
+                        }
+                        if (success)
+                        {
+                            LOG_INFO("entities.player.character", "Account: {} (IP: {}) Create Character: {} {}",
+                                     GetAccountId(), GetRemoteAddress(), newChar->GetName(),
+                                     newChar->GetGUID().ToString());
+                            sScriptMgr->OnPlayerCreate(newChar.get());
+                            sCharacterCache->AddCharacterCacheEntry(
+                                newChar->GetGUID(), GetAccountId(), newChar->GetName(), newChar->getGender(),
+                                newChar->getRace(), newChar->getClass(), newChar->GetLevel());
+                            SendCharCreate(CHAR_CREATE_SUCCESS);
+                        }
+                        else
+                            SendCharCreate(CHAR_CREATE_ERROR);
+                    });
         };
 
         if (allowTwoSideAccounts && !skipCinematics && createInfo->Class != CLASS_DEATH_KNIGHT)
@@ -673,7 +705,10 @@ void WorldSession::HandleCharDeleteOpcode(WorldPacket& recvData)
     uint32 initAccountId = GetAccountId();
 
     // can't delete loaded character
-    if (ObjectAccessor::FindConnectedPlayer(guid) || sWorldSessionMgr->FindOfflineSessionForCharacterGUID(guid.GetCounter()))
+    if (!CharacterAdmissionMgr::Instance().CanChange(guid.GetCounter()) ||
+        !CharacterAdmissionMgr::Instance().CanChangeAccount(GetAccountId()) ||
+        ObjectAccessor::FindConnectedPlayer(guid) ||
+        sWorldSessionMgr->FindOfflineSessionForCharacterGUID(guid.GetCounter()))
     {
         sScriptMgr->OnPlayerFailedDelete(guid, initAccountId);
         SendCharDelete(CHAR_DELETE_FAILED);
@@ -751,6 +786,12 @@ void WorldSession::HandlePlayerLoginOpcode(WorldPacket& recvData)
     {
         LOG_ERROR("network", "Account ({}) can't login with that character ({}).", GetAccountId(), playerGuid.ToString());
         KickPlayer("Account can't login with this character");
+        return;
+    }
+
+    if (!CharacterAdmissionMgr::Instance().CanLoad(playerGuid.GetCounter(), GetAccountId()))
+    {
+        SendCharLoginFailed(LoginFailureReason::Failed);
         return;
     }
 
@@ -854,9 +895,9 @@ void WorldSession::HandlePlayerLoginOpcode(WorldPacket& recvData)
 
 void WorldSession::HandlePlayerLoginFromDB(LoginQueryHolder const& holder)
 {
-    m_playerLoading = true; // Set here for direct callers.
+    m_playerLoading = true;  // Set here for direct callers.
     _mailLoginTicket = holder.GetMailLoginTicket();
-    if (!_mailLoginTicket || !_mailLoginTicket->IsLoading())
+    if (!holder.AdmissionValid() || !_mailLoginTicket || !_mailLoginTicket->IsLoading())
     {
         if (_mailLoginTicket)
             _mailLoginTicket->Cancel();
@@ -1489,7 +1530,7 @@ void WorldSession::HandleCharRenameCallBack(std::shared_ptr<CharacterRenameInfo>
     }
 
     ObjectGuid::LowType const requestedGuidLow = renameInfo->Guid.GetCounter();
-    if (PlayerLoading() || GetPlayer() ||
+    if (!CharacterAdmissionMgr::Instance().CanChange(requestedGuidLow) || PlayerLoading() || GetPlayer() ||
         ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(requestedGuidLow)) ||
         sWorldSessionMgr->FindOfflineSessionForCharacterGUID(requestedGuidLow))
     {
@@ -1511,22 +1552,27 @@ void WorldSession::HandleCharRenameCallBack(std::shared_ptr<CharacterRenameInfo>
 
     atLoginFlags &= ~AT_LOGIN_RENAME;
 
+    CharacterDatabaseTransaction renameTransaction = CharacterDatabase.BeginTransaction();
+    renameTransaction->AddOrderingKey(renameInfo->Guid.GetRawValue());
     // Update name and at_login flag in the db
     CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_CHAR_NAME_AT_LOGIN);
     stmt->SetData(0, renameInfo->Name);
     stmt->SetData(1, atLoginFlags);
     stmt->SetData(2, guidLow);
-    CharacterDatabase.Execute(stmt);
+    renameTransaction->Append(stmt);
 
     // Removed declined name from db
     if (sWorld->getBoolConfig(CONFIG_DECLINED_NAMES_USED))
     {
         stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_DECLINED_NAME);
         stmt->SetData(0, guidLow);
-        CharacterDatabase.Execute(stmt);
+        renameTransaction->Append(stmt);
     }
 
-    LOG_INFO("entities.player.character", "Account: {} (IP: {}), Character [{}] (guid: {}) Changed name to: {}", GetAccountId(), GetRemoteAddress(), oldName, guidLow, renameInfo->Name);
+    CharacterDatabase.CommitTransaction(renameTransaction);
+
+    LOG_INFO("entities.player.character", "Account: {} (IP: {}), Character [{}] (guid: {}) Changed name to: {}",
+             GetAccountId(), GetRemoteAddress(), oldName, guidLow, renameInfo->Name);
 
     SendCharRename(RESPONSE_SUCCESS, renameInfo.get());
 
@@ -1601,7 +1647,13 @@ void WorldSession::HandleSetPlayerDeclinedNames(WorldPacket& recvData)
     for (int i = 0; i < MAX_DECLINED_NAME_CASES; ++i)
         CharacterDatabase.EscapeString(declinedname.name[i]);
 
+    if (!CharacterAdmissionMgr::Instance().CanChange(guid.GetCounter()))
+    {
+        SendSetPlayerDeclinedNamesResult(DECLINED_NAMES_RESULT_ERROR, guid);
+        return;
+    }
     CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+    trans->AddOrderingKey(guid.GetRawValue());
 
     CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_CHAR_DECLINED_NAME);
     stmt->SetData(0, guid.GetCounter());
@@ -1848,6 +1900,13 @@ void WorldSession::HandleCharCustomizeCallback(std::shared_ptr<CharacterCustomiz
     CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
 
     ObjectGuid::LowType lowGuid = customizeInfo->Guid.GetCounter();
+
+    if (!CharacterAdmissionMgr::Instance().CanChange(lowGuid))
+    {
+        SendCharCustomize(CHAR_CREATE_ERROR, customizeInfo.get());
+        return;
+    }
+    trans->AddOrderingKey(customizeInfo->Guid.GetRawValue());
 
     /// Customize
     Player::Customize(customizeInfo.get(), trans);
@@ -2129,7 +2188,8 @@ void WorldSession::HandleCharFactionOrRaceChangeCallback(std::shared_ptr<Charact
     }
 
     ObjectGuid::LowType lowGuid = factionChangeInfo->Guid.GetCounter();
-    if (PlayerLoading() || GetPlayer() || ObjectAccessor::FindConnectedPlayer(factionChangeInfo->Guid) ||
+    if (!CharacterAdmissionMgr::Instance().CanChange(lowGuid) || PlayerLoading() || GetPlayer() ||
+        ObjectAccessor::FindConnectedPlayer(factionChangeInfo->Guid) ||
         sWorldSessionMgr->FindOfflineSessionForCharacterGUID(lowGuid))
     {
         SendCharFactionChange(CHAR_CREATE_ERROR, factionChangeInfo.get());
@@ -2280,6 +2340,7 @@ void WorldSession::HandleCharFactionOrRaceChangeCallback(std::shared_ptr<Charact
 
     CharacterDatabasePreparedStatement* stmt = nullptr;
     CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+    trans->AddOrderingKey(factionChangeInfo->Guid.GetRawValue());
 
     // resurrect the character in case he's dead
     Player::OfflineResurrect(factionChangeInfo->Guid, trans);

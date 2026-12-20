@@ -23,6 +23,7 @@
 #include "SQLOperation.h"
 #include "StringFormat.h"
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -55,6 +56,8 @@ public:
     // submission order, without blocking map threads. Keys are pool-local resource
     // identities. Add every resource when a transaction spans several owners.
     void AddOrderingKey(uint64 key);
+    // Keep an admission or other shared resource until this transaction finishes or is discarded.
+    void KeepAlive(std::shared_ptr<void> lifetime);
     [[nodiscard]] std::vector<uint64> const& GetOrderingKeys() const { return _orderingKeys; }
 
 protected:
@@ -67,6 +70,7 @@ protected:
 private:
     bool _cleanedUp{false};
     std::vector<uint64> _orderingKeys;
+    std::vector<std::shared_ptr<void>> _lifetimes;
 };
 
 template <typename T>

@@ -15,6 +15,7 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "CharacterAdmissionMgr.h"
 #include "Chat.h"
 #include "CommandScript.h"
 #include "DatabaseEnv.h"
@@ -114,8 +115,17 @@ public:
             }
         }
 
-        // If the message is sent from console, set it as sent by the target itself, like the other Customer Support mails.
-        ObjectGuid::LowType senderGuid = handler->GetSession() ? handler->GetSession()->GetPlayer()->GetGUID().GetCounter() : target->GetGUID().GetCounter();
+        // If the message is sent from console, set it as sent by the target itself, like the other Customer Support
+        // mails.
+        if (!CharacterAdmissionMgr::Instance().CanLoad(target->GetGUID().GetCounter()))
+        {
+            handler->SendErrorMessage("The receiver is reserved for an offline operation.");
+            return false;
+        }
+
+        ObjectGuid::LowType senderGuid = handler->GetSession()
+                                             ? handler->GetSession()->GetPlayer()->GetGUID().GetCounter()
+                                             : target->GetGUID().GetCounter();
 
         // fill mail
         MailDraft draft(subject, text);
@@ -150,9 +160,18 @@ public:
             return false;
         }
 
-        ObjectGuid::LowType senderGuid = handler->GetSession() ? handler->GetSession()->GetPlayer()->GetGUID().GetCounter() : target->GetGUID().GetCounter();
+        if (!CharacterAdmissionMgr::Instance().CanLoad(target->GetGUID().GetCounter()))
+        {
+            handler->SendErrorMessage("The receiver is reserved for an offline operation.");
+            return false;
+        }
 
-        // If the message is sent from console, set it as sent by the target itself, like the other Customer Support mails.
+        ObjectGuid::LowType senderGuid = handler->GetSession()
+                                             ? handler->GetSession()->GetPlayer()->GetGUID().GetCounter()
+                                             : target->GetGUID().GetCounter();
+
+        // If the message is sent from console, set it as sent by the target itself, like the other Customer Support
+        // mails.
         MailSender sender(MAIL_NORMAL, senderGuid, MAIL_STATIONERY_GM);
         MailDraft draft(subject, text);
         CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();

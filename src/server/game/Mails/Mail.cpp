@@ -184,21 +184,28 @@ void MailDraft::SendReturnToSender(uint32 /*sender_acc*/, ObjectGuid::LowType se
     SendMailTo(trans, MailReceiver(receiver, receiver_guid), MailSender(MAIL_NORMAL, sender_guid), MAIL_CHECK_MASK_RETURNED, 0);
 }
 
-void MailDraft::SendMailTo(CharacterDatabaseTransaction trans, MailReceiver const& receiver, MailSender const& sender, MailCheckMask checked, uint32 deliver_delay, uint32 custom_expiration, bool deleteMailItemsFromDB, bool sendMail, std::unique_ptr<MailDelivery>* deferredDelivery)
+void MailDraft::SendMailTo(CharacterDatabaseTransaction trans, MailReceiver const& receiver, MailSender const& sender,
+                           MailCheckMask checked, uint32 deliver_delay, uint32 custom_expiration,
+                           bool deleteMailItemsFromDB, bool sendMail, std::unique_ptr<MailDelivery>* deferredDelivery)
 {
     if (deferredDelivery)
         deferredDelivery->reset();
-    sScriptMgr->OnBeforeMailDraftSendMailTo(this, receiver, sender, checked, deliver_delay, custom_expiration, deleteMailItemsFromDB, sendMail);
+    sScriptMgr->OnBeforeMailDraftSendMailTo(this, receiver, sender, checked, deliver_delay, custom_expiration,
+                                            deleteMailItemsFromDB, sendMail);
 
-    if (deleteMailItemsFromDB) // can be changed in the hook
+    if (deleteMailItemsFromDB)  // can be changed in the hook
         deleteIncludedItems(trans, true);
 
-    if (!sendMail) // can be changed in the hook
+    if (!sendMail)  // can be changed in the hook
     {
         if (deferredDelivery)
             deleteIncludedItems(CharacterDatabaseTransaction(nullptr));
         return;
     }
+
+    trans->AddOrderingKey(ObjectGuid::Create<HighGuid::Player>(receiver.GetPlayerGUIDLow()).GetRawValue());
+    if (sender.GetMailMessageType() == MAIL_NORMAL && sender.GetSenderId())
+        trans->AddOrderingKey(ObjectGuid::Create<HighGuid::Player>(sender.GetSenderId()).GetRawValue());
 
     Player* pReceiver = receiver.GetPlayer();               // can be nullptr
 

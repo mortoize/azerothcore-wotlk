@@ -59,6 +59,7 @@ void TransactionBase::AppendPreparedGuard(PreparedStatementBase* statement)
 void TransactionBase::CopyTo(TransactionBase& destination) const
 {
     ASSERT(!_cleanedUp);
+    destination._lifetimes = _lifetimes;
     for (uint64 key : _orderingKeys)
         destination.AddOrderingKey(key);
 
@@ -71,6 +72,13 @@ void TransactionBase::CopyTo(TransactionBase& destination) const
         else
             destination.Append(std::get<std::string>(query.element));
     }
+}
+
+void TransactionBase::KeepAlive(std::shared_ptr<void> lifetime)
+{
+    ASSERT(!_cleanedUp);
+    if (lifetime)
+        _lifetimes.push_back(std::move(lifetime));
 }
 
 void TransactionBase::AddOrderingKey(uint64 key)
@@ -130,6 +138,7 @@ void TransactionBase::Cleanup()
 
     m_queries.clear();
     _cleanedUp = true;
+    _lifetimes.clear();
 }
 
 bool TransactionTask::Execute()

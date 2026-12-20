@@ -19,6 +19,7 @@
 #include "ArenaSeasonMgr.h"
 #include "ArenaTeamMgr.h"
 #include "BattlegroundMgr.h"
+#include "CharacterAdmissionMgr.h"
 #include "CharacterCache.h"
 #include "Group.h"
 #include "ObjectAccessor.h"
@@ -92,6 +93,11 @@ bool ArenaTeam::Create(ObjectGuid captainGuid, uint8 type, std::string const& te
 
 bool ArenaTeam::AddMember(ObjectGuid playerGuid)
 {
+    auto& admissions = CharacterAdmissionMgr::Instance();
+    auto admission =
+        admissions.BeginLoad(playerGuid.GetCounter(), sCharacterCache->GetCharacterAccountIdByGuid(playerGuid));
+    if (admissions.IsActive() && !admission)
+        return false;
     std::string playerName;
     uint8 playerClass;
 
@@ -190,7 +196,16 @@ bool ArenaTeam::AddMember(ObjectGuid playerGuid)
     stmt->SetData(4, newMember.SeasonGames);
     stmt->SetData(5, newMember.SeasonWins);
     stmt->SetData(6, newMember.PersonalRating);
-    CharacterDatabase.Execute(stmt);
+    if (admission)
+    {
+        auto transaction = CharacterDatabase.BeginTransaction();
+        transaction->Append(stmt);
+        transaction->AddOrderingKey(playerGuid.GetRawValue());
+        transaction->KeepAlive(admission);
+        CharacterDatabase.CommitTransaction(transaction);
+    }
+    else
+        CharacterDatabase.Execute(stmt);
 
     // Inform player if online
     if (player)

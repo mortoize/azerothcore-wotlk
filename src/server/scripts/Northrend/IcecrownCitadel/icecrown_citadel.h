@@ -150,6 +150,7 @@ enum DataTypes
     DATA_SINDRAGOSA_INTRO           = 257,
 
     DATA_BPC_TRASH_DIED             = 300,
+    DATA_LK_PHASE                   = 301,
 };
 
 enum FrostwingData

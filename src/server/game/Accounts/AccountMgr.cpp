@@ -16,9 +16,10 @@
  */
 
 #include "AccountMgr.h"
-#include "FeatureAccessMgr.h"
+#include "CharacterAdmissionMgr.h"
 #include "Common.h"
 #include "DatabaseEnv.h"
+#include "FeatureAccessMgr.h"
 #include "Log.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
@@ -131,6 +132,9 @@ AccountOpResult AccountMgr::ChangeEmail(uint32 accountId, std::string newEmail)
 
 AccountOpResult AccountMgr::DeleteAccount(uint32 accountId)
 {
+    if (!CharacterAdmissionMgr::Instance().CanDeleteAccount(accountId))
+        return AOR_DB_INTERNAL_ERROR;
+
     // Check if accounts exists
     LoginDatabasePreparedStatement* loginStmt = LoginDatabase.GetPreparedStatement(LOGIN_SEL_ACCOUNT_BY_ID);
     loginStmt->SetData(0, accountId);

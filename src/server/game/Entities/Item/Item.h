@@ -240,6 +240,9 @@ public:
     [[nodiscard]] bool IsBoundByTempEnchant() const;
     virtual void SaveToDB(CharacterDatabaseTransaction trans);
     virtual bool LoadFromDB(ObjectGuid::LowType guid, ObjectGuid owner_guid, Field* fields, uint32 entry);
+    // Load native item fields without SQL repairs. Container contents are not loaded; validate them separately.
+    // Returns false if the persisted fields need repair or cannot be decoded without loss.
+    bool LoadForInspection(ObjectGuid::LowType guid, ObjectGuid ownerGuid, Field* fields, uint32 entry);
     static void DeleteFromDB(CharacterDatabaseTransaction trans, ObjectGuid::LowType itemGuid);
     virtual void DeleteFromDB(CharacterDatabaseTransaction trans);
     static void DeleteFromInventoryDB(CharacterDatabaseTransaction trans, ObjectGuid::LowType itemGuid);
@@ -365,7 +368,9 @@ public:
     [[nodiscard]] uint32 GetScriptId() const { return GetTemplate()->ScriptId; }
 
     std::string GetDebugInfo() const override;
+
 private:
+    bool LoadFields(ObjectGuid::LowType guid, ObjectGuid ownerGuid, Field* fields, uint32 entry, bool inspect);
     std::string m_text;
     uint8 m_slot;
     Bag* m_container;
