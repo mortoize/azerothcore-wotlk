@@ -8,12 +8,12 @@
     {
       "name": "mod-dungeon-master",
       "repository": "https://github.com/mortoize/mod-dungeon-master.git",
-      "commit": "0a97f93a661dc4172330fe5467c0a9069c646f48"
+      "commit": "37876d592ce78d33601a2ea47f0a3061623303ef"
     },
     {
       "name": "mod-fastforward",
       "repository": "https://github.com/mortoize/mod-fastforward.git",
-      "commit": "1239791c0d7a55322200c3d9a40d3a577dcaef9b"
+      "commit": "93285270078f6155208a40afe113d4caa36a6208"
     },
     {
       "name": "mod-instance-tools",
@@ -28,7 +28,7 @@
     {
       "name": "mod-playerbots",
       "repository": "https://github.com/mortoize/mod-playerbots.git",
-      "commit": "1abb4fd2262c0923b241f63154d25470e6738c36"
+      "commit": "631042ba125b1d88d1c007d710b32d0bd1cb6c40"
     },
     {
       "name": "mod-treasure",
@@ -43,7 +43,12 @@
     {
       "name": "mod-profession-services",
       "repository": "https://github.com/mortoize/mod-profession-services.git",
-      "commit": "e0bf53f078bf3e77b1c97e4aa53d217edb1195c2"
+      "commit": "4ed301aa7e5e30892ae39218014e584700beddba"
+    },
+    {
+      "name": "mod-portal-trade",
+      "repository": "https://github.com/mortoize/mod-portal-trade.git",
+      "commit": "07b4638e90c61ad5af51107c9a6ce34347912771"
     }
   ]
 }
