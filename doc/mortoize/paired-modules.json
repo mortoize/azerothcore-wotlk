@@ -28,7 +28,7 @@
     {
       "name": "mod-playerbots",
       "repository": "https://github.com/mortoize/mod-playerbots.git",
-      "commit": "b17bb22bd55aa181fead3a1be3a18f2096552849"
+      "commit": "9ee1aae1b7955a4c2b59c26484a7075ff104bc1c"
     },
     {
       "name": "mod-treasure",
@@ -48,7 +48,7 @@
     {
       "name": "mod-portal-trade",
       "repository": "https://github.com/mortoize/mod-portal-trade.git",
-      "commit": "ff8e6b19de86e6bc2ea92c1fe2a4a97956e7094b"
+      "commit": "bbc4ac3f0bb95a7790b9f9fa0a40c2c57df21610"
     }
   ]
 }
