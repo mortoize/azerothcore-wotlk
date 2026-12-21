@@ -86,6 +86,7 @@ struct boss_volkhan : public BossAI
         x = y = z = PointID = ShatteredCount = 0;
         shatteredStompCast = false;
         me->SetSpeed(MOVE_RUN, 1.2f, true);
+        me->SetControlled(false, UNIT_STATE_ROOT);
         me->SetReactState(REACT_AGGRESSIVE);
         instance->SetData(DATA_VOLKHAN_ACHIEVEMENT, true);
     }
@@ -205,7 +206,7 @@ struct boss_volkhan : public BossAI
 
     void MovementInform(uint32 type, uint32 id) override
     {
-        if (type != POINT_MOTION_TYPE)
+        if (type != POINT_MOTION_TYPE || shatteredStompCast)
             return;
 
         if (id == POINT_ANVIL)
@@ -227,7 +228,7 @@ struct boss_volkhan : public BossAI
 
     void SpellHitTarget(Unit* /*who*/, SpellInfo const* spellInfo) override
     {
-        if (spellInfo->Id == SPELL_TEMPER)
+        if (spellInfo->Id == SPELL_TEMPER && !shatteredStompCast)
         {
             DoCastSelf(SPELL_SUMMON_MOLTEN_GOLEM, true);
             DoCastSelf(SPELL_SUMMON_MOLTEN_GOLEM, true);
@@ -242,6 +243,9 @@ struct boss_volkhan : public BossAI
 
     void GoToAnvil()
     {
+        if (shatteredStompCast)
+            return;
+
         me->SetSpeed(MOVE_RUN, 4.0f, true);
         me->SetReactState(REACT_PASSIVE);
 
@@ -277,6 +281,15 @@ struct boss_volkhan : public BossAI
                 if (!shatteredStompCast && HealthBelowPct(25))
                 {
                     shatteredStompCast = true;
+                    events.CancelEvent(EVENT_MOVE_TO_ANVIL);
+                    PointID = 0;
+                    me->GetMotionMaster()->Clear();
+                    me->SetSpeed(MOVE_RUN, 1.2f, true);
+                    me->SetControlled(false, UNIT_STATE_ROOT);
+                    me->SetReactState(REACT_AGGRESSIVE);
+                    if (me->GetVictim())
+                        me->GetMotionMaster()->MoveChase(me->GetVictim());
+
                     DoCastAOE(SPELL_SHATTERING_STOMP);
                     Talk(SAY_STOMP);
                     summons.DoAction(ACTION_SHATTER);
@@ -284,8 +297,11 @@ struct boss_volkhan : public BossAI
                 events.Repeat(1s);
                 return;
             case EVENT_MOVE_TO_ANVIL:
-                GoToAnvil();
-                events.Repeat(randtime(30s, 36s));
+                if (!shatteredStompCast)
+                {
+                    GoToAnvil();
+                    events.Repeat(randtime(30s, 36s));
+                }
                 return;
             case EVENT_POSITION:
                 if (me->GetDistance(1331.9f, -106, 56) > 95)
