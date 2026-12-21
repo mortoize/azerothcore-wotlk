@@ -16,6 +16,7 @@
  */
 
 #include "SpellInfo.h"
+
 #include "Chat.h"
 #include "ConditionMgr.h"
 #include "Corpse.h"
@@ -27,6 +28,8 @@
 #include "SpellAuraDefines.h"
 #include "SpellAuraEffects.h"
 #include "SpellMgr.h"
+
+#include <cstring>
 
 uint32 GetTargetFlagMask(SpellTargetObjectTypes objType)
 {
@@ -852,8 +855,9 @@ SpellInfo::SpellInfo(SpellEntry const* spellEntry)
     SpellIconID = spellEntry->SpellIconID;
     ActiveIconID = spellEntry->ActiveIconID;
     SpellPriority = spellEntry->SpellPriority;
-    SpellName = spellEntry->SpellName;
-    Rank = spellEntry->Rank;
+    // DBC records are packed; their pointer arrays need not have std::array's alignment.
+    std::memcpy(&SpellName, &spellEntry->SpellName, sizeof(SpellName));
+    std::memcpy(&Rank, &spellEntry->Rank, sizeof(Rank));
     MaxTargetLevel = spellEntry->MaxTargetLevel;
     MaxAffectedTargets = spellEntry->MaxAffectedTargets;
     SpellFamilyName = spellEntry->SpellFamilyName;

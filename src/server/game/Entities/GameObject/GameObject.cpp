@@ -1328,6 +1328,7 @@ void GameObject::SaveToDB(uint32 mapid, uint8 spawnMask, uint32 phaseMask, bool 
 
     // update in loaded data (changing data only in this place)
     GameObjectData& data = sObjectMgr->NewGOData(m_spawnId);
+    data.spawnId = m_spawnId;
 
     // Keep the spawn's own id, not the entry it rolled
     if (!data.id || !sObjectMgr->RollsSpawnEntry(&data, m_spawnId))
@@ -1345,6 +1346,7 @@ void GameObject::SaveToDB(uint32 mapid, uint8 spawnMask, uint32 phaseMask, bool 
     data.go_state = GetGoState();
     data.spawnMask = spawnMask;
     data.artKit = GetGoArtKit();
+    sObjectMgr->NotifySpawnDataChanged();
 
     // Update in DB
     WorldDatabaseTransaction trans = transaction ? transaction : WorldDatabase.BeginTransaction();

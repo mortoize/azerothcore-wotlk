@@ -36,7 +36,9 @@
 #include "TemporarySummon.h"
 #include "Trainer.h"
 #include "VehicleDefines.h"
+
 #include <array>
+#include <atomic>
 #include <functional>
 #include <limits>
 #include <map>
@@ -740,6 +742,7 @@ class PlayerDumpReader;
 class ObjectMgr
 {
     friend class PlayerDumpReader;
+    friend class SpawnCatalogFixture;
 
 private:
     ObjectMgr();
@@ -1255,6 +1258,7 @@ public:
 
     [[nodiscard]] CreatureSparringContainer const& GetSparringData() const { return _creatureSparringStore; }
 
+    // Mutable spawn references do not publish invalidation. Notify after relevant metadata changes.
     CreatureData& NewOrExistCreatureData(ObjectGuid::LowType spawnId) { return _creatureDataStore[spawnId]; }
     /**
      * @brief Loads a single creature spawn entry from the database into the data store cache.
@@ -1291,12 +1295,24 @@ public:
 
     [[nodiscard]] SpawnEntryList const* GetSpawnEntries(SpawnObjectType type, ObjectGuid::LowType spawnId) const
     {
+        if (type >= SPAWN_TYPE_MAX)
+            return nullptr;
+
         auto itr = _spawnEntryStore[type].find(spawnId);
         return itr != _spawnEntryStore[type].end() ? &itr->second : nullptr;
     }
+    // Owned, sorted unique entries: nonempty group list replaces own list, which replaces base.
+    // Use in the stable world phase when rebuilding indexes; it does not roll a live spawn.
+    [[nodiscard]] std::vector<uint32> GetSpawnEntryCandidates(SpawnObjectType type, ObjectGuid::LowType spawnId) const;
+    [[nodiscard]] uint64 GetSpawnDataRevision() const { return _spawnDataRevision.load(std::memory_order_relaxed); }
+    // Invalidation only; callers still obey the existing spawn-store mutation/thread contract.
+    void NotifySpawnDataChanged() { _spawnDataRevision.fetch_add(1, std::memory_order_relaxed); }
     [[nodiscard]] uint32 ChooseSpawnEntry(SpawnObjectType type, ObjectGuid::LowType spawnId, uint32 defaultEntry) const;
     [[nodiscard]] SpawnGroupRollData const* GetSpawnGroupRollData(uint32 groupId, SpawnObjectType type) const
     {
+        if (type >= SPAWN_TYPE_MAX)
+            return nullptr;
+
         auto itr = _spawnGroupRollStore.find(groupId);
         if (itr == _spawnGroupRollStore.end())
             return nullptr;
@@ -1397,6 +1413,7 @@ public:
     }
     [[nodiscard]] QuestGreeting const* GetQuestGreeting(TypeID type, uint32 id) const;
 
+    // Mutable spawn references do not publish invalidation. Notify after relevant metadata changes.
     GameObjectData& NewGOData(ObjectGuid::LowType guid) { return _gameObjectDataStore[guid]; }
     /**
      * @brief Loads a single gameobject spawn entry from the database into the data store cache.
@@ -1724,6 +1741,7 @@ private:
     GameObjectDataContainer _gameObjectDataStore;
     SpawnGroupDataContainer _spawnGroupDataStore;
     SpawnGroupLinkContainer _spawnGroupMapStore;
+    std::atomic<uint64> _spawnDataRevision{1};
     std::array<SpawnEntryContainer, SPAWN_TYPE_MAX> _spawnEntryStore;
     std::unordered_map<uint32, std::array<SpawnGroupRollData, SPAWN_TYPE_MAX>> _spawnGroupRollStore;
     void LoadSpawnGroupEntries();

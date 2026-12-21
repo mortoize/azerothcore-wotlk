@@ -2193,6 +2193,7 @@ void LoadLootTemplates_Creature()
         LOG_WARN("server.loading", ">> Loaded 0 creature loot templates. DB table `creature_loot_template` is empty");
 
     LOG_INFO("server.loading", " ");
+    sObjectMgr->NotifySpawnDataChanged();
 }
 
 void LoadLootTemplates_Disenchant()
@@ -2289,6 +2290,7 @@ void LoadLootTemplates_Gameobject()
         LOG_WARN("server.loading", ">> Loaded 0 gameobject loot templates. DB table `gameobject_loot_template` is empty");
 
     LOG_INFO("server.loading", " ");
+    sObjectMgr->NotifySpawnDataChanged();
 }
 
 void LoadLootTemplates_Item()
@@ -2568,4 +2570,5 @@ void LoadLootTemplates_Reference()
 
     LOG_INFO("server.loading", ">> Loaded reference loot templates in {} ms", GetMSTimeDiffToNow(oldMSTime));
     LOG_INFO("server.loading", " ");
+    sObjectMgr->NotifySpawnDataChanged();
 }

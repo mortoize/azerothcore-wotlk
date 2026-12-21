@@ -830,17 +830,7 @@ bool WorldSession::Update(uint32 diff, PacketFilter& updater)
             _warden->Update(diff);
         }
 
-        if (_mailListRefillTimer && _player && _player->IsInWorld())
-        {
-            if (diff >= _mailListRefillTimer)
-            {
-                _mailListRefillTimer = 0;
-                if (sWorld->getIntConfig(CONFIG_MAIL_AUTO_REFILL_INBOX))
-                    SendMailList(true);
-            }
-            else
-                _mailListRefillTimer -= diff;
-        }
+        UpdateMailListRefill(diff);
 
         // The old map stays linked to the player until the worldport ack. A client still loading
         // handles the new map's packets once its load is done, as it would after its own ack.
@@ -1162,6 +1152,10 @@ void WorldSession::LogoutPlayer(bool save, bool redirecting)
             _map->AfterPlayerUnlinkFromMap();
         }
 
+        // A retained tracked-logout body must not retain this session's old mailbox view.
+        _mailListRefillTimer = 0;
+        _shownMailIds.clear();
+
         if (_trackedLogoutTransaction)
         {
             ObjectAccessor::RemoveObject(_player);
@@ -1171,9 +1165,6 @@ void WorldSession::LogoutPlayer(bool save, bool redirecting)
         }
 
         SetPlayer(nullptr); // pointer already deleted
-
-        _mailListRefillTimer = 0;
-        _shownMailIds.clear();
 
         //! Send the 'logout complete' packet to the client
         //! Client will respond by sending 3x CMSG_CANCEL_TRADE, which we currently dont handle

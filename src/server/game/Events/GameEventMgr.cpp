@@ -1718,12 +1718,16 @@ bool GameEventMgr::HasGameObjectActiveEventExcept(ObjectGuid::LowType go_guid, u
 
 void GameEventMgr::UpdateEventQuests(uint16 eventId, bool activate)
 {
+    bool changed = false;
     QuestRelList::iterator itr;
     for (itr = _gameEventCreatureQuests[eventId].begin(); itr != _gameEventCreatureQuests[eventId].end(); ++itr)
     {
         QuestRelations* CreatureQuestMap = sObjectMgr->GetCreatureQuestRelationMap();
         if (activate)                                           // Add the pair(id, quest) to the multimap
+        {
             CreatureQuestMap->insert(QuestRelations::value_type(itr->first, itr->second));
+            changed = true;
+        }
         else
         {
             if (!HasCreatureQuestActiveEventExcept(itr->second, eventId))
@@ -1737,6 +1741,7 @@ void GameEventMgr::UpdateEventQuests(uint16 eventId, bool activate)
                 {
                     if (qitr->second == itr->second)
                     {
+                        changed = true;
                         CreatureQuestMap->erase(qitr);          // iterator is now no more valid
                         break;                                  // but we can exit loop since the element is found
                     }
@@ -1748,7 +1753,10 @@ void GameEventMgr::UpdateEventQuests(uint16 eventId, bool activate)
     {
         QuestRelations* GameObjectQuestMap = sObjectMgr->GetGOQuestRelationMap();
         if (activate)                                           // Add the pair(id, quest) to the multimap
+        {
             GameObjectQuestMap->insert(QuestRelations::value_type(itr->first, itr->second));
+            changed = true;
+        }
         else
         {
             if (!HasGameObjectQuestActiveEventExcept(itr->second, eventId))
@@ -1762,6 +1770,7 @@ void GameEventMgr::UpdateEventQuests(uint16 eventId, bool activate)
                 {
                     if (qitr->second == itr->second)
                     {
+                        changed = true;
                         GameObjectQuestMap->erase(qitr);        // iterator is now no more valid
                         break;                                  // but we can exit loop since the element is found
                     }
@@ -1769,6 +1778,8 @@ void GameEventMgr::UpdateEventQuests(uint16 eventId, bool activate)
             }
         }
     }
+    if (changed)
+        sObjectMgr->NotifySpawnDataChanged();
 }
 
 void GameEventMgr::UpdateWorldStates(uint16 eventId, bool Activate)

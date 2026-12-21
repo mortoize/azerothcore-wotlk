@@ -218,6 +218,8 @@ public:
     [[nodiscard]] bool IsRatesAllowed() const { return m_ratesAllowed; }
 
     friend class LootTemplateCollectItemIdsTest;
+    friend class SpawnCatalogFixture;
+
 protected:
     uint32 LoadLootTable();
     void Clear();

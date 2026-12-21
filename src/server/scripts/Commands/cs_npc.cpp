@@ -243,6 +243,11 @@ public:
                     creature->SaveToDB(trans->GetGOInfo()->moTransport.mapID, 1 << map->GetSpawnMode(), chr->GetPhaseMaskForSpawn());
                     sObjectMgr->AddCreatureToGrid(guid, &data);
                 }
+                else
+                {
+                    sObjectMgr->DeleteCreatureData(guid);
+                    return false;
+                }
                 return true;
             }
 
@@ -668,17 +673,13 @@ public:
             result += std::to_string(entry);
         };
 
-        // A spawn group that sets entries replaces the spawn's own list
-        SpawnGroupRollData const* roll =
-            cData ? sObjectMgr->GetSpawnGroupRollData(cData->spawnGroupId, SPAWN_TYPE_CREATURE) : nullptr;
-        if (roll && !roll->entries.empty())
-            for (SpawnGroupEntryLimit const& limit : roll->entries)
-                add(limit.entry);
-        else if (SpawnEntryList const* entries = sObjectMgr->GetSpawnEntries(SPAWN_TYPE_CREATURE, spawnId))
-            for (SpawnEntryChoice const& choice : *entries)
-                add(choice.entry);
-        else
+        auto entries =
+            cData ? sObjectMgr->GetSpawnEntryCandidates(SPAWN_TYPE_CREATURE, spawnId) : std::vector<uint32>{};
+        if (entries.empty())
             add(defaultEntry);
+        else
+            for (uint32 entry : entries)
+                add(entry);
 
         return result;
     }

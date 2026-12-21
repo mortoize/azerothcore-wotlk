@@ -826,6 +826,7 @@ void BattlegroundMgr::LoadBattleMastersEntry()
     {
         LOG_WARN("server.loading", ">> Loaded 0 battlemaster entries. DB table `battlemaster_entry` is empty!");
         LOG_INFO("server.loading", " ");
+        sObjectMgr->NotifySpawnDataChanged();
         return;
     }
 
@@ -863,6 +864,7 @@ void BattlegroundMgr::LoadBattleMastersEntry()
 
     LOG_INFO("server.loading", ">> Loaded {} battlemaster entries in {} ms", count, GetMSTimeDiffToNow(oldMSTime));
     LOG_INFO("server.loading", " ");
+    sObjectMgr->NotifySpawnDataChanged();
 }
 
 void BattlegroundMgr::CheckBattleMasters()

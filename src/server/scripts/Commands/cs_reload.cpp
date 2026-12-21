@@ -487,6 +487,7 @@ public:
 
             sObjectMgr->LoadCreatureTemplate(fields, true);
             sObjectMgr->CheckCreatureTemplate(cInfo);
+            sObjectMgr->NotifySpawnDataChanged();
         }
 
         handler->SendGlobalGMSysMessage("Creature template reloaded.");

@@ -317,6 +317,20 @@ private:
     bool MatchBucket(std::wstring const& wname, std::size_t bucket) const;
 };
 
+namespace
+{
+    // Empty results and early exits after clearing a list also invalidate consumers.
+    class SpawnDataRevisionGuard
+    {
+    public:
+        explicit SpawnDataRevisionGuard(ObjectMgr& manager) : _manager(manager) {}
+        ~SpawnDataRevisionGuard() { _manager.NotifySpawnDataChanged(); }
+
+    private:
+        ObjectMgr& _manager;
+    };
+}  // namespace
+
 ObjectMgr::ObjectMgr():
     _auctionId(1),
     _equipmentSetGuid(1),
@@ -542,6 +556,7 @@ void ObjectMgr::LoadPointOfInterestLocales()
 
 void ObjectMgr::LoadCreatureTemplates()
 {
+    SpawnDataRevisionGuard revision(*this);
     uint32 oldMSTime = getMSTime();
 
 //                                                        0      1                   2                   3                   4            5            6     7        8
@@ -2339,6 +2354,7 @@ void ObjectMgr::LoadGameObjectSummons()
 
 void ObjectMgr::LoadCreatures()
 {
+    SpawnDataRevisionGuard revision(*this);
     uint32 oldMSTime = getMSTime();
 
     //                                                     0         1   2        3            4           5           6            7              8             9
@@ -2551,6 +2567,7 @@ CreatureData const* ObjectMgr::LoadCreatureDataFromDB(ObjectGuid::LowType spawnI
     }
 
     CreatureData& creatureData    = _creatureDataStore[spawnId];
+    creatureData.spawnId = spawnId;
     creatureData.id               = creatureId;
     creatureData.mapid            = fields[2].Get<uint16>();
     creatureData.equipmentId      = fields[3].Get<int8>();
@@ -2756,6 +2773,8 @@ ObjectGuid::LowType ObjectMgr::AddGOData(uint32 entry, uint32 mapId, float x, fl
 
     AddGameobjectToGrid(spawnId, &data);
 
+    NotifySpawnDataChanged();
+
     // Spawn if necessary (loaded grids only)
     // We use spawn coords to spawn
     if (!map->Instanceable() && map->IsGridLoaded(x, y))
@@ -2813,6 +2832,8 @@ ObjectGuid::LowType ObjectMgr::AddCreData(uint32 entry, uint32 mapId, float x, f
 
     AddCreatureToGrid(spawnId, &data);
 
+    NotifySpawnDataChanged();
+
     // Spawn if necessary (loaded grids only)
     if (!map->Instanceable() && map->IsGridLoaded(x, y))
     {
@@ -2830,6 +2851,7 @@ ObjectGuid::LowType ObjectMgr::AddCreData(uint32 entry, uint32 mapId, float x, f
 
 void ObjectMgr::LoadGameobjects()
 {
+    SpawnDataRevisionGuard revision(*this);
     uint32 oldMSTime = getMSTime();
 
     //                                                0                1   2    3           4           5           6
@@ -3049,6 +3071,7 @@ GameObjectData const* ObjectMgr::LoadGameObjectDataFromDB(ObjectGuid::LowType sp
     }
 
     GameObjectData& goData  = _gameObjectDataStore[spawnId];
+    goData.spawnId = spawnId;
     goData.id               = entry;
     goData.mapid            = fields[2].Get<uint16>();
     goData.posX             = fields[3].Get<float>();
@@ -3227,6 +3250,7 @@ ServerConfigs const qualityToSellValueConfig[MAX_ITEM_QUALITY] =
 
 void ObjectMgr::LoadItemTemplates()
 {
+    SpawnDataRevisionGuard revision(*this);
     uint32 oldMSTime = getMSTime();
 
     //                                                 0      1       2               3              4        5        6       7          8         9        10        11           12
@@ -5069,6 +5093,7 @@ void ObjectMgr::BuildPlayerLevelInfo(uint8 race, uint8 _class, uint8 level, Play
 
 void ObjectMgr::LoadQuests()
 {
+    SpawnDataRevisionGuard revision(*this);
     uint32 oldMSTime = getMSTime();
 
     // For reload case
@@ -7815,6 +7840,7 @@ inline void CheckGOConsumable(GameObjectTemplate const* goInfo, uint32 dataN, ui
 
 void ObjectMgr::LoadGameObjectTemplate()
 {
+    SpawnDataRevisionGuard revision(*this);
     uint32 oldMSTime = getMSTime();
 
     //                                                 0      1      2        3       4             5          6      7
@@ -8692,8 +8718,10 @@ void ObjectMgr::DeleteCreatureData(ObjectGuid::LowType guid)
         OnDeleteSpawnData(data); // its spawn group must not keep a pointer to it
     }
 
-    _creatureDataStore.erase(guid);
-    _spawnEntryStore[SPAWN_TYPE_CREATURE].erase(guid);
+    bool const removedData = _creatureDataStore.erase(guid) != 0;
+    bool const removedEntries = _spawnEntryStore[SPAWN_TYPE_CREATURE].erase(guid) != 0;
+    if (removedData || removedEntries)
+        NotifySpawnDataChanged();
 }
 
 void ObjectMgr::DeleteGOData(ObjectGuid::LowType guid)
@@ -8706,8 +8734,10 @@ void ObjectMgr::DeleteGOData(ObjectGuid::LowType guid)
         OnDeleteSpawnData(data); // its spawn group must not keep a pointer to it
     }
 
-    _gameObjectDataStore.erase(guid);
-    _spawnEntryStore[SPAWN_TYPE_GAMEOBJECT].erase(guid);
+    bool const removedData = _gameObjectDataStore.erase(guid) != 0;
+    bool const removedEntries = _spawnEntryStore[SPAWN_TYPE_GAMEOBJECT].erase(guid) != 0;
+    if (removedData || removedEntries)
+        NotifySpawnDataChanged();
 }
 
 SpawnData const* ObjectMgr::GetSpawnData(SpawnObjectType type, ObjectGuid::LowType spawnId) const
@@ -8721,6 +8751,18 @@ SpawnData const* ObjectMgr::GetSpawnData(SpawnObjectType type, ObjectGuid::LowTy
         default:
             return nullptr;
     }
+}
+
+std::vector<uint32> ObjectMgr::GetSpawnEntryCandidates(SpawnObjectType type, ObjectGuid::LowType spawnId) const
+{
+    SpawnData const* data = GetSpawnData(type, spawnId);
+    if (!data || !spawnId || type >= SPAWN_TYPE_MAX)
+        return {};
+
+    uint32 const base = type == SPAWN_TYPE_CREATURE ? static_cast<CreatureData const*>(data)->id
+                                                    : static_cast<GameObjectData const*>(data)->id;
+    return Acore::CollectSpawnEntryCandidates(base, GetSpawnEntries(type, spawnId),
+                                              GetSpawnGroupRollData(data->spawnGroupId, type));
 }
 
 uint32 ObjectMgr::ChooseSpawnEntry(SpawnObjectType type, ObjectGuid::LowType spawnId, uint32 defaultEntry) const
@@ -8802,6 +8844,10 @@ bool ObjectMgr::IsValidSpawnEntry(SpawnObjectType type, ObjectGuid::LowType spaw
 
 uint32 ObjectMgr::LoadSpawnEntriesOfType(SpawnObjectType type, ObjectGuid::LowType spawnId /*= 0*/)
 {
+    if (type >= SPAWN_TYPE_MAX)
+        return 0;
+
+    SpawnDataRevisionGuard revision(*this);
     SpawnEntryContainer& store = _spawnEntryStore[type];
 
     WorldDatabasePreparedStatement* stmt;
@@ -8903,6 +8949,7 @@ void ObjectMgr::LoadSpawnEntries()
 
 void ObjectMgr::LoadSpawnGroupTemplates()
 {
+    SpawnDataRevisionGuard revision(*this);
     uint32 oldMSTime = getMSTime();
 
     _spawnGroupDataStore.clear();
@@ -8961,6 +9008,7 @@ void ObjectMgr::LoadSpawnGroupTemplates()
 
 void ObjectMgr::LoadSpawnGroups()
 {
+    SpawnDataRevisionGuard revision(*this);
     uint32 oldMSTime = getMSTime();
 
     // Reset prior state for hot-reload support
@@ -9250,6 +9298,7 @@ void ObjectMgr::OnDeleteSpawnData(SpawnData const* data)
 
 void ObjectMgr::LoadQuestRelationsHelper(QuestRelations& map, std::string const& table, bool starter, bool go)
 {
+    SpawnDataRevisionGuard revision(*this);
     uint32 oldMSTime = getMSTime();
 
     map.clear();                                            // need for reload case
@@ -10568,6 +10617,7 @@ void ObjectMgr::LoadMailLevelRewards()
 
 void ObjectMgr::LoadTrainers()
 {
+    SpawnDataRevisionGuard revision(*this);
     uint32 oldMSTime = getMSTime();
 
     // For reload case
@@ -10697,6 +10747,7 @@ void ObjectMgr::LoadTrainers()
 
 void ObjectMgr::LoadCreatureDefaultTrainers()
 {
+    SpawnDataRevisionGuard revision(*this);
     uint32 oldMSTime = getMSTime();
 
     _creatureDefaultTrainers.clear();
@@ -10773,6 +10824,7 @@ int ObjectMgr::LoadReferenceVendor(int32 vendor, int32 item, std::set<uint32>* s
 
 void ObjectMgr::LoadVendors()
 {
+    SpawnDataRevisionGuard revision(*this);
     uint32 oldMSTime = getMSTime();
 
     // For reload case
@@ -10957,6 +11009,7 @@ void ObjectMgr::AddVendorItem(uint32 entry, uint32 item, uint32 maxcount, uint32
 {
     VendorItemData& vList = _cacheVendorItemStore[entry];
     vList.AddItem(item, maxcount, incrtime, extendedCost);
+    NotifySpawnDataChanged();
 
     if (persist)
     {
@@ -10981,6 +11034,7 @@ bool ObjectMgr::RemoveVendorItem(uint32 entry, uint32 item, bool persist /*= tru
     if (!iter->second.RemoveItem(item))
         return false;
 
+    NotifySpawnDataChanged();
     if (persist)
     {
         WorldDatabasePreparedStatement* stmt = WorldDatabase.GetPreparedStatement(WORLD_DEL_NPC_VENDOR);

@@ -1473,6 +1473,10 @@ void* System::realloc(void* block, size_t bytes) {
 
 
 void System::free(void* p) {
+    if (!p)
+    {
+        return;
+    }
 #ifndef NO_BUFFERPOOL
     bufferpool->free(p);
 #else

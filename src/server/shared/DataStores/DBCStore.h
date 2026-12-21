@@ -78,7 +78,8 @@ public:
             std::size_t newSize = id + 1;
             ptr* newArr = new ptr[newSize];
             memset(newArr, 0, newSize * sizeof(ptr));
-            memcpy(newArr, _indexTable.AsChar, _indexTableSize * sizeof(ptr));
+            if (_indexTableSize)
+                memcpy(newArr, _indexTable.AsChar, _indexTableSize * sizeof(ptr));
             delete[] reinterpret_cast<char*>(_indexTable.AsT);
             _indexTable.AsChar = newArr;
             _indexTableSize = newSize;

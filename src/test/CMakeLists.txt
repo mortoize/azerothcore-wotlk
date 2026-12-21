@@ -47,9 +47,41 @@ target_link_libraries(
 # Exercise transaction error paths without linking the gameplay and module implementations.
 add_executable(transaction_outcome_tests EXCLUDE_FROM_ALL
     server/game/Accounts/DatabaseTransactionOutcomeTest.cpp
-    server/game/Accounts/CharacterChangeRegistryTest.cpp)
-target_include_directories(transaction_outcome_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/server/game/Accounts")
+    server/game/Accounts/DatabaseTransactionNativeTest.cpp
+    server/game/Accounts/CharacterChangeRegistryTest.cpp
+    server/game/Maps/SpawnEntryCandidatesTest.cpp)
+target_include_directories(transaction_outcome_tests PRIVATE
+    "${CMAKE_SOURCE_DIR}/src/server/game/Accounts"
+    "${CMAKE_SOURCE_DIR}/src/server/game/Entities/Object"
+    "${CMAKE_SOURCE_DIR}/src/server/game/Maps"
+    "${CMAKE_SOURCE_DIR}/src/server/shared/Packets")
 target_link_libraries(transaction_outcome_tests PRIVATE acore-core-interface database mysql gtest_main)
+
+# Focused native ownership/transaction/spawn checks for instrumented core-only builds.
+# It is opt-in; the release unit_tests target and mandatory inventory remain complete.
+add_executable(character_change_tests EXCLUDE_FROM_ALL
+    mocks/TestCreature.cpp
+    mocks/TestMap.cpp
+    server/game/Accounts/CharacterChangeMgrTest.cpp
+    server/game/Accounts/CharacterChangeRegistryTest.cpp
+    server/game/Accounts/CharacterRecountNativeTest.cpp
+    server/game/Accounts/DatabaseTransactionNativeTest.cpp
+    server/game/Accounts/DatabaseTransactionOutcomeTest.cpp
+    server/game/Mails/MailListRefillTest.cpp
+    server/game/Maps/NativeSpawnGroupTest.cpp
+    server/game/Maps/SpawnCatalogQueryTest.cpp
+    server/game/Maps/SpawnEntryCandidatesTest.cpp
+    server/game/Server/CharCreateRulesTest.cpp
+    server/game/Server/NetworkPrivacyTest.cpp
+    server/game/Spells/ItemCooldownDurationsTest.cpp)
+target_link_libraries(character_change_tests PRIVATE
+    acore-core-interface game gtest_main gmock_main game-interface mysql)
+if(TARGET modules)
+    target_link_libraries(character_change_tests PRIVATE modules)
+endif()
+if(TARGET scripts)
+    target_link_libraries(character_change_tests PRIVATE scripts game)
+endif()
 
 # Add module test sources if any modules registered tests
 get_property(MODULE_TEST_SOURCES GLOBAL PROPERTY ACORE_MODULE_TEST_SOURCES)

@@ -18,8 +18,10 @@
 #ifndef AZEROTHCORE_SPELL_INFO_TEST_HELPER_H
 #define AZEROTHCORE_SPELL_INFO_TEST_HELPER_H
 
-#include "SpellInfo.h"
 #include "SharedDefines.h"
+#include "SpellInfo.h"
+
+#include <cstring>
 #include <memory>
 
 /**
@@ -37,10 +39,10 @@ public:
         _entry.SchoolMask = SPELL_SCHOOL_MASK_NORMAL;
 
         // Initialize empty strings
-        for (auto& name : _entry.SpellName)
-            name = "";
-        for (auto& rank : _entry.Rank)
-            rank = "";
+        std::array<char const*, 16> strings;
+        strings.fill("");
+        std::memcpy(&_entry.SpellName, &strings, sizeof(strings));
+        std::memcpy(&_entry.Rank, &strings, sizeof(strings));
     }
 
     TestSpellEntryHelper& WithId(uint32 id)

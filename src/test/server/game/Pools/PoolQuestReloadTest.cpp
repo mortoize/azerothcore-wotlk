@@ -299,3 +299,23 @@ TEST_F(PoolQuestReloadFixTest, ReSpawnPoolQuestsRestoresQuestAfterReload)
     EXPECT_EQ(count(), 1u)
         << "ReSpawnPoolQuests should restore active pool quests after reload";
 }
+
+TEST_F(PoolQuestReloadTest, RealPoolRelationChangesInvalidateCatalogButNoOpDespawnDoesNot)
+{
+    PoolGroup<Quest> pool;
+    SpawnedPoolData spawns(nullptr);
+    PoolObject object(TEST_QUEST_ID, 0.0f);
+    uint64 before = sObjectMgr->GetSpawnDataRevision();
+    pool.Despawn1Object(spawns, TEST_QUEST_ID);
+    EXPECT_EQ(sObjectMgr->GetSpawnDataRevision(), before);
+    pool.Spawn1Object(spawns, &object);
+    EXPECT_GT(sObjectMgr->GetSpawnDataRevision(), before);
+    EXPECT_EQ(CountQuestOnCreature(TEST_CREATURE_ID, TEST_QUEST_ID), 1u);
+    before = sObjectMgr->GetSpawnDataRevision();
+    pool.Despawn1Object(spawns, TEST_QUEST_ID);
+    EXPECT_GT(sObjectMgr->GetSpawnDataRevision(), before);
+    EXPECT_EQ(CountQuestOnCreature(TEST_CREATURE_ID, TEST_QUEST_ID), 0u);
+    before = sObjectMgr->GetSpawnDataRevision();
+    pool.Despawn1Object(spawns, TEST_QUEST_ID);
+    EXPECT_EQ(sObjectMgr->GetSpawnDataRevision(), before);
+}

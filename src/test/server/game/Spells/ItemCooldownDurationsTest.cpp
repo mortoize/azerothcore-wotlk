@@ -209,3 +209,25 @@ TEST_F(ItemCooldownDurationsTest, ProcSpellUsesSpellValuesWhenBothCooldownsUnset
     EXPECT_EQ(d.CategoryId, 11u);
     EXPECT_EQ(d.CategoryCooldown, 2000);
 }
+
+TEST_F(ItemCooldownDurationsTest, UsedItemLookupDoesNotTakeAnotherItemsLongerCooldown)
+{
+    SetSpell(0, 0, 0);
+    SpellHistory history(nullptr);
+    history.AddCooldown(TEST_SPELL_ID, TEST_ITEM_ID, std::chrono::seconds(10), true);
+    history.AddCooldown(TEST_SPELL_ID, TEST_ITEM_ID + 1, std::chrono::seconds(60), true);
+    uint32 const used = history.GetRemainingCooldown(_spell.get(), TEST_ITEM_ID);
+    uint32 const other = history.GetRemainingCooldown(_spell.get(), TEST_ITEM_ID + 1);
+    EXPECT_GT(used, 0u);
+    EXPECT_GT(other, used);
+    EXPECT_EQ(history.GetRemainingCooldown(TEST_SPELL_ID), other);
+}
+
+TEST_F(ItemCooldownDurationsTest, UnusedItemIsReadyEvenWhenAnotherItemOwnsThisSpellCooldown)
+{
+    SetSpell(0, 0, 0);
+    SpellHistory history(nullptr);
+    history.AddCooldown(TEST_SPELL_ID, TEST_ITEM_ID + 1, std::chrono::seconds(60), true);
+    EXPECT_GT(history.GetRemainingCooldown(TEST_SPELL_ID), 0u);
+    EXPECT_EQ(history.GetRemainingCooldown(_spell.get(), TEST_ITEM_ID), 0u);
+}

@@ -20,6 +20,8 @@
 
 #include "Define.h"
 #include "ObjectGuid.h"
+
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -84,6 +86,29 @@ struct SpawnGroupRollData
     std::vector<SpawnGroupEntryLimit> entries;
     bool hasChancedMembers{false}; // some member has a `spawn_group`.`chance`
 };
+
+namespace Acore
+{
+    // Declarative possibilities, independent of the runtime weights, chances and group limits.
+    inline std::vector<uint32> CollectSpawnEntryCandidates(uint32 base, SpawnEntryList const* own,
+                                                           SpawnGroupRollData const* group)
+    {
+        std::vector<uint32> entries;
+        if (group && !group->entries.empty())
+            for (auto const& choice : group->entries)
+                entries.push_back(choice.entry);
+        else if (own && !own->empty())
+            for (auto const& choice : *own)
+                entries.push_back(choice.entry);
+        else if (base)
+            entries.push_back(base);
+
+        std::erase(entries, uint32(0));
+        std::sort(entries.begin(), entries.end());
+        entries.erase(std::unique(entries.begin(), entries.end()), entries.end());
+        return entries;
+    }
+}  // namespace Acore
 
 struct SpawnData
 {

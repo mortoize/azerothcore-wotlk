@@ -464,6 +464,8 @@ struct PacketCounter
 /// Player session in the World
 class WorldSession
 {
+    friend class MailListRefillTest;
+
 public:
     WorldSession(uint32 id, std::string&& name, uint32 accountFlags, std::shared_ptr<WorldSocket> sock,
         AccountTypes sec, uint8 expansion, time_t mute_time, LocaleConstant locale, uint32 recruiter, bool isARecruiter,
@@ -1456,6 +1458,7 @@ private:
     bool _kicked;
     // Packets cooldown
     time_t _calendarEventCreationCooldown;
+    void UpdateMailListRefill(uint32 diff);
     uint32 _mailListRefillTimer;
     std::vector<uint32> _shownMailIds;
 

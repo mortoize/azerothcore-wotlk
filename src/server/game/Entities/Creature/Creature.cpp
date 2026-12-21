@@ -1479,6 +1479,7 @@ void Creature::SaveToDB(uint32 mapid, uint8 spawnMask, uint32 phaseMask)
     data.npcflag = npcflag;
     data.unit_flags = unit_flags;
     data.dynamicflags = dynamicflags;
+    sObjectMgr->NotifySpawnDataChanged();
 
     // update in DB
     WorldDatabaseTransaction trans = WorldDatabase.BeginTransaction();

@@ -87,9 +87,11 @@ void OutdoorPvPNA::HandleKillImpl(Player* player, Unit* killed)
 
 void UpdateCreatureHalaa(ObjectGuid::LowType spawnId, Map* map, float x, float y)
 {
-    CreatureData& data = sObjectMgr->NewOrExistCreatureData(spawnId);
+    CreatureData const* data = sObjectMgr->GetCreatureData(spawnId);
+    if (!data)
+        return;
 
-    sObjectMgr->AddCreatureToGrid(spawnId, &data);
+    sObjectMgr->AddCreatureToGrid(spawnId, data);
 
     // Spawn if necessary (loaded grids only)
     if (!map->Instanceable() && map->IsGridLoaded(x, y))

@@ -882,6 +882,22 @@ void WorldSession::ScheduleMailListRefill(uint32 removedMailId)
         _mailListRefillTimer = delay;
 }
 
+void WorldSession::UpdateMailListRefill(uint32 diff)
+{
+    if (!_mailListRefillTimer || !_player || !_player->IsInWorld())
+        return;
+
+    if (diff < _mailListRefillTimer)
+    {
+        _mailListRefillTimer -= diff;
+        return;
+    }
+
+    _mailListRefillTimer = 0;
+    if (sWorld->getIntConfig(CONFIG_MAIL_AUTO_REFILL_INBOX))
+        SendMailList(true);
+}
+
 //used when player copies mail body to his inventory
 void WorldSession::HandleMailCreateTextItem(WorldPacket& recvData)
 {

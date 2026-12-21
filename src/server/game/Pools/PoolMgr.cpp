@@ -244,6 +244,7 @@ void PoolGroup<Pool>::Despawn1Object(SpawnedPoolData& spawns, uint32 child_pool_
 template<>
 void PoolGroup<Quest>::Despawn1Object(SpawnedPoolData& /*spawns*/, uint32 quest_id)
 {
+    bool changed = false;
     // Creatures
     QuestRelations* questMap = sObjectMgr->GetCreatureQuestRelationMap();
     PooledQuestRelationBoundsNC qr = sPoolMgr->mQuestCreatureRelation.equal_range(quest_id);
@@ -257,6 +258,7 @@ void PoolGroup<Quest>::Despawn1Object(SpawnedPoolData& /*spawns*/, uint32 quest_
         {
             if (qitr->first == itr->second && qitr->second == itr->first)
             {
+                changed = true;
                 questMap->erase(qitr);                  // iterator is now no more valid
                 break;                                  // but we can exit loop since the element is found
             }
@@ -276,11 +278,14 @@ void PoolGroup<Quest>::Despawn1Object(SpawnedPoolData& /*spawns*/, uint32 quest_
         {
             if (qitr->first == itr->second && qitr->second == itr->first)
             {
+                changed = true;
                 questMap->erase(qitr);                  // iterator is now no more valid
                 break;                                  // but we can exit loop since the element is found
             }
         }
     }
+    if (changed)
+        sObjectMgr->NotifySpawnDataChanged();
 }
 
 // Method for a pool only to remove any found record causing a circular dependency loop
@@ -465,6 +470,7 @@ void PoolGroup<Pool>::Spawn1Object(SpawnedPoolData& spawns, PoolObject* obj)
 template<>
 void PoolGroup<Quest>::Spawn1Object(SpawnedPoolData& /*spawns*/, PoolObject* obj)
 {
+    bool changed = false;
     // Creatures
     QuestRelations* questMap = sObjectMgr->GetCreatureQuestRelationMap();
     PooledQuestRelationBoundsNC qr = sPoolMgr->mQuestCreatureRelation.equal_range(obj->guid);
@@ -472,6 +478,7 @@ void PoolGroup<Quest>::Spawn1Object(SpawnedPoolData& /*spawns*/, PoolObject* obj
     {
         LOG_DEBUG("pool", "PoolGroup<Quest>: Adding quest {} to creature {}", itr->first, itr->second);
         questMap->insert(QuestRelations::value_type(itr->second, itr->first));
+        changed = true;
     }
 
     // Gameobjects
@@ -481,7 +488,10 @@ void PoolGroup<Quest>::Spawn1Object(SpawnedPoolData& /*spawns*/, PoolObject* obj
     {
         LOG_DEBUG("pool", "PoolGroup<Quest>: Adding quest {} to GO {}", itr->first, itr->second);
         questMap->insert(QuestRelations::value_type(itr->second, itr->first));
+        changed = true;
     }
+    if (changed)
+        sObjectMgr->NotifySpawnDataChanged();
 }
 
 template <>

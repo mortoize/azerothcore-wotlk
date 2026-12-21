@@ -12,3 +12,8 @@
 
 # do not ignore the ccache folder (used by the ci)
 !/var/docker/ccache
+
+# The root Git directory is used only by the read-only revision bind mount.
+# Companion repository internals must not enter module COPY layers or runtime images.
+/modules/**/.git
+/modules/**/.git/**
