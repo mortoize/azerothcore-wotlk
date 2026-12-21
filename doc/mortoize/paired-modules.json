@@ -3,37 +3,37 @@
     {
       "name": "mod-character-services",
       "repository": "https://github.com/mortoize/mod-character-services.git",
-      "commit": "85ed32feb0bca56c80d1d5320e378f8e23442cb3"
+      "commit": "dc744375873ad005f5a419927f926c18129cecc5"
     },
     {
       "name": "mod-dungeon-master",
       "repository": "https://github.com/mortoize/mod-dungeon-master.git",
-      "commit": "e64b22529c89a1ec3dae38ca6255029be320b867"
+      "commit": "d1e47705287baaa2779014a551ce9cf2cd65fc85"
     },
     {
       "name": "mod-fastforward",
       "repository": "https://github.com/mortoize/mod-fastforward.git",
-      "commit": "e1126a2e0509d20b834863fa12a070dc0952cfc8"
+      "commit": "a8c8d08b4966c6b23513d8ca3b6811b8e6caf216"
     },
     {
       "name": "mod-instance-tools",
       "repository": "https://github.com/mortoize/mod-instance-tools.git",
-      "commit": "06feabeeff619fe91ef022c747d0b6d8f3d1f8ac"
+      "commit": "06b42bfc22f65f7d3d9f84a9a9953b7b9ceedb18"
     },
     {
       "name": "mod-mount-requirements",
       "repository": "https://github.com/mortoize/mod-mount-requirements.git",
-      "commit": "949b3954ba0a88c36a228c8f6a95876344f3d788"
+      "commit": "d37cd54743773d6d8c6ab6789a535db66940b57e"
     },
     {
       "name": "mod-playerbots",
       "repository": "https://github.com/mortoize/mod-playerbots.git",
-      "commit": "9ee1aae1b7955a4c2b59c26484a7075ff104bc1c"
+      "commit": "bceb80960e88ddaedf6d1f7d25635caa1f1de163"
     },
     {
       "name": "mod-treasure",
       "repository": "https://github.com/mortoize/mod-treasure.git",
-      "commit": "f78ed40f106f15422ad5e3c04791d5f62cf53dd3"
+      "commit": "1466d74fa448c29af9fb9c5cd9fdcd24d8956c27"
     },
     {
       "name": "mod-ah-bot-plus",
@@ -43,12 +43,12 @@
     {
       "name": "mod-profession-services",
       "repository": "https://github.com/mortoize/mod-profession-services.git",
-      "commit": "c8b66112feb3dda7cfb8692e48978ff3da29982a"
+      "commit": "a83d94c2db0854efac976cd1d0d36fbfc5d1843f"
     },
     {
       "name": "mod-portal-trade",
       "repository": "https://github.com/mortoize/mod-portal-trade.git",
-      "commit": "b569ba8e1f3414328714d4a3883f7dbb613cc177"
+      "commit": "0eb9435ea586a106ee8b3d1006f2b2f27bcae38e"
     }
   ]
 }
