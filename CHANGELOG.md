@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.12.21-Mortoize-RC4 — 2026-12-21
 
 - Merge the reviewed AzerothCore history while preserving own policies, hooks and upstream author history.
 - Coordinate native character identity writes, commit outcomes, postcommit cache publication and absolute Auth recounts; document uncertain-writer recovery.
