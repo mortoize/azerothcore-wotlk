@@ -56,7 +56,7 @@ TEST(ByteBufferAlignmentTest, PositionalReadsAndBoundsDoNotMoveCursor)
     EXPECT_FLOAT_EQ(buffer.read<float>(15), 3.5f);
     EXPECT_DOUBLE_EQ(buffer.read<double>(19), -2.25);
     EXPECT_EQ(buffer.rpos(), 7u);
-    EXPECT_THROW(buffer.read<uint64>(buffer.size() - 1), ByteBufferPositionException);
+    EXPECT_THROW(static_cast<void>(buffer.read<uint64>(buffer.size() - 1)), ByteBufferPositionException);
     EXPECT_EQ(buffer.rpos(), 7u);
     buffer.rpos(buffer.size() - 1);
     EXPECT_THROW(buffer.read<uint64>(), ByteBufferPositionException);
