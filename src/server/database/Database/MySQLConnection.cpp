@@ -439,6 +439,20 @@ int MySQLConnection::ExecuteTransactionAttempt(std::shared_ptr<TransactionBase> 
     {
         switch (data.type)
         {
+            case SQL_ELEMENT_RAW_GUARD:
+            {
+                std::unique_ptr<ResultSet> result(Query(std::get<std::string>(data.element)));
+                if (!result || !result->GetRowCount())
+                {
+                    if (m_lostTransactionError)
+                        return AbortTransaction(queries.size(), lostBeforeCommit);
+
+                    RollbackTransaction();
+                    m_inTransaction = false;
+                    return -2;
+                }
+                break;
+            }
             case SQL_ELEMENT_GUARD:
             {
                 PreparedStatementBase* statement = std::get<PreparedStatementBase*>(data.element);

@@ -586,6 +586,11 @@ public:
     void KickPlayer(bool setKicked = true) { return this->KickPlayer("Unknown reason", setKicked); }
     void KickPlayer(std::string const& reason, bool setKicked = true);
 
+    // Use only when an external durable commit may have superseded the loaded player state.
+    // Stops future character/gold saves and requests a normal deferred disconnect; does not delete Player here.
+    void DisconnectWithoutSaving(std::string const& reason);
+    [[nodiscard]] bool CanPersistPlayer() const { return !_discardPlayerSave; }
+
     // Returns true if all contained hyperlinks are valid
     // May kick player on false depending on world config (handler should abort)
     bool ValidateHyperlinksAndMaybeKick(std::string_view str);
@@ -1401,6 +1406,7 @@ private:
     bool m_playerLogout;                                // code processed in LogoutPlayer
     bool m_playerRecentlyLogout;
     bool m_playerSave;
+    bool _discardPlayerSave = false;
     LocaleConstant m_sessionDbcLocale;
     LocaleConstant m_sessionDbLocaleIndex;
     std::atomic<uint32> m_latency;

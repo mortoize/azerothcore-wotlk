@@ -18,6 +18,7 @@
 #include "InstanceSaveMgr.h"
 #include "Common.h"
 #include "Config.h"
+#include "DatabaseEnv.h"
 #include "GameTime.h"
 #include "GridNotifiers.h"
 #include "Group.h"
@@ -795,6 +796,13 @@ void InstanceSaveMgr::_ResetOrWarnAll(uint32 mapid, Difficulty difficulty, bool 
 
 InstancePlayerBind* InstanceSaveMgr::PlayerBindToInstance(ObjectGuid guid, InstanceSave* save, bool permanent, Player* player /*= nullptr*/)
 {
+    auto persist = [guid](CharacterDatabasePreparedStatement* statement)
+    {
+        auto transaction = CharacterDatabase.BeginTransaction();
+        transaction->AddOrderingKey(guid.GetRawValue());
+        transaction->Append(statement);
+        CharacterDatabase.CommitTransaction(transaction);
+    };
     bool const persistBinding = !sToCloud9Sidecar->ClusterModeEnabled() || sToCloud9Sidecar->IsMapAssigned(save->GetMapId());
     InstancePlayerBind& bind = playerBindStorage[guid]->m[save->GetDifficulty()][save->GetMapId()];
     ASSERT(!bind.perm || permanent); // ensure there's no changing permanent to temporary, this can be done only by unbinding
@@ -811,7 +819,7 @@ InstancePlayerBind* InstanceSaveMgr::PlayerBindToInstance(ObjectGuid guid, Insta
             stmt->SetData(2, guid.GetCounter());
             stmt->SetData(3, bind.save->GetInstanceId());
             if (persistBinding)
-                CharacterDatabase.Execute(stmt);
+                persist(stmt);
         }
     }
     else
@@ -839,7 +847,7 @@ InstancePlayerBind* InstanceSaveMgr::PlayerBindToInstance(ObjectGuid guid, Insta
         stmt->SetData(1, save->GetInstanceId());
         stmt->SetData(2, permanent);
         if (persistBinding)
-            CharacterDatabase.Execute(stmt);
+            persist(stmt);
 
         if (player)
             player->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_COMPLETE_RAID, 1);
@@ -879,7 +887,10 @@ void InstanceSaveMgr::PlayerUnbindInstance(ObjectGuid guid, uint32 mapid, Diffic
             CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_CHAR_INSTANCE_BY_INSTANCE_GUID);
             stmt->SetData(0, guid.GetCounter());
             stmt->SetData(1, itr->second.save->GetInstanceId());
-            CharacterDatabase.Execute(stmt);
+            auto transaction = CharacterDatabase.BeginTransaction();
+            transaction->AddOrderingKey(guid.GetRawValue());
+            transaction->Append(stmt);
+            CharacterDatabase.CommitTransaction(transaction);
         }
 
         if (itr->second.perm && player)

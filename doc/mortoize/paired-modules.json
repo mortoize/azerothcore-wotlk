@@ -18,7 +18,7 @@
     {
       "name": "mod-instance-tools",
       "repository": "https://github.com/mortoize/mod-instance-tools.git",
-      "commit": "36d6d90be95a1dae92826137569c5dc6ec08bd37"
+      "commit": "0a26c9f011750a6f5f5b899cfa1eeca8110e69b8"
     },
     {
       "name": "mod-mount-requirements",

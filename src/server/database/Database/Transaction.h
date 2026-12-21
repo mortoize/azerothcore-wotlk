@@ -43,6 +43,10 @@ public:
 
     void Append(std::string_view sql);
 
+    // A validated dynamic-schema SELECT must return a row or the transaction rolls back.
+    // Values supplied by clients must be bound/escaped before constructing this SQL.
+    void AppendGuard(std::string_view sql);
+
     template <typename... Args>
     void Append(std::string_view sql, Args&&... args)
     {
@@ -78,6 +82,7 @@ class Transaction : public TransactionBase
 {
 public:
     using TransactionBase::Append;
+    using TransactionBase::AppendGuard;
 
     std::shared_ptr<Transaction<T>> Clone() const
     {

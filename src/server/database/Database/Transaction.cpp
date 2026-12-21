@@ -25,6 +25,7 @@
 #include <mysqld_error.h>
 #include <sstream>
 #include <thread>
+#include <utility>
 
 std::mutex TransactionTask::_deadlockLock;
 
@@ -56,6 +57,14 @@ void TransactionBase::AppendPreparedGuard(PreparedStatementBase* statement)
     m_queries.push_back(data);
 }
 
+void TransactionBase::AppendGuard(std::string_view sql)
+{
+    SQLElementData data = {};
+    data.type = SQL_ELEMENT_RAW_GUARD;
+    data.element = std::string(sql);
+    m_queries.push_back(std::move(data));
+}
+
 void TransactionBase::CopyTo(TransactionBase& destination) const
 {
     ASSERT(!_cleanedUp);
@@ -69,6 +78,8 @@ void TransactionBase::CopyTo(TransactionBase& destination) const
             destination.AppendPreparedGuard(std::get<PreparedStatementBase*>(query.element)->Clone().release());
         else if (query.type == SQL_ELEMENT_PREPARED)
             destination.AppendPreparedStatement(std::get<PreparedStatementBase*>(query.element)->Clone().release());
+        else if (query.type == SQL_ELEMENT_RAW_GUARD)
+            destination.AppendGuard(std::get<std::string>(query.element));
         else
             destination.Append(std::get<std::string>(query.element));
     }
@@ -120,6 +131,7 @@ void TransactionBase::Cleanup()
                 }
             }
             break;
+            case SQL_ELEMENT_RAW_GUARD:
             case SQL_ELEMENT_RAW:
             {
                 try
