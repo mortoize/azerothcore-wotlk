@@ -52,6 +52,7 @@ protected:
     TestPlayer* AddPlayer(float distance)
     {
         auto* player = CreateTestPlayer(1000 + Players.size(), "VileGas");
+        player->SetName("VileGas" + std::to_string(Players.size()));
         player->SetFaction(TEST_FACTION_HOSTILE_TO_MONSTERS);
         player->SetLevel(80);
         player->SetMaxHealth(10000);
