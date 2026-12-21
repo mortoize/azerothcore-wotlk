@@ -18,12 +18,12 @@
     {
       "name": "mod-instance-tools",
       "repository": "https://github.com/mortoize/mod-instance-tools.git",
-      "commit": "7868f0bfb7a33e66047b89b61ca9539ae651bda9"
+      "commit": "06feabeeff619fe91ef022c747d0b6d8f3d1f8ac"
     },
     {
       "name": "mod-mount-requirements",
       "repository": "https://github.com/mortoize/mod-mount-requirements.git",
-      "commit": "ecbc764e694af1b4ff9b8ae1d4f6ffbc2a3f7c64"
+      "commit": "949b3954ba0a88c36a228c8f6a95876344f3d788"
     },
     {
       "name": "mod-playerbots",
@@ -33,7 +33,7 @@
     {
       "name": "mod-treasure",
       "repository": "https://github.com/mortoize/mod-treasure.git",
-      "commit": "e47c51476fe242d63a984c843eba15305205063d"
+      "commit": "f78ed40f106f15422ad5e3c04791d5f62cf53dd3"
     },
     {
       "name": "mod-ah-bot-plus",
@@ -48,7 +48,7 @@
     {
       "name": "mod-portal-trade",
       "repository": "https://github.com/mortoize/mod-portal-trade.git",
-      "commit": "bbc4ac3f0bb95a7790b9f9fa0a40c2c57df21610"
+      "commit": "b569ba8e1f3414328714d4a3883f7dbb613cc177"
     }
   ]
 }
