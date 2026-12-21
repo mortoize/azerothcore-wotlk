@@ -16,9 +16,9 @@ exists. Each nucleus retains its own caster-bound aura, and switching one nucleu
 The existing self-damage/periodic-damage exclusion in tag handling remains; conflicting guide claims about DoT/AoE
 fixation are not resolved by inventing a new rule in this scoped repair.
 
-Keleseth's summon list, spell71943 placement and10–15second event schedule remain. Spell72980's self-damage and
-the spell-data75second summon lifetime remain; retargeting does not reapply decay or extend its lifetime. These are
-the installed3.3.5a data/current core values, not newly claimed sniff-derived timings. Several nuclei can coexist.
+Keleseth's summon list, spell 71943 placement and 10–15 second event schedule remain. Spell 72980's self-damage and
+the spell-data 75 second summon lifetime remain; retargeting does not reapply decay or extend its lifetime. These are
+the installed 3.3.5a data/current core values, not newly claimed sniff-derived timings. Several nuclei can coexist.
 No SQL migration, new configuration, Playerbots algorithm or Native Trade admission change is required.
 
 ## Source and attribution
@@ -45,8 +45,8 @@ recovery, invalid participants, owner state, target death without decay refresh,
 independent caster auras and continued native periodic self-damage without a victim. These cases are mandatory in
 the own-fork release regression list; they do not simulate a separate copy of the NPC policy.
 
-Normal-client acceptance: ICC10 normal with GM mode off, watch an unhit nucleus acquire/move, collect it from range,
-move out of15yard range and verify resumed following, then observe HP loss, overlapping new summons and cleanup.
+Normal-client acceptance: ICC 10 normal with GM mode off, watch an unhit nucleus acquire/move, collect it from range,
+move out of 15 yard range and verify resumed following, then observe HP loss, overlapping new summons and cleanup.
 Repeat Mortoize MT/bot Keleseth-tank and Protection paladin MT/Mortoize Keleseth-tank. Existing Playerbots small-rank
 tagging, pet/DPS protection and MT/Bomb/Vortex behavior must remain. No automatic boss/bind/save reset or live-stack
 test is introduced by this repair.

@@ -14,8 +14,15 @@ CollectSourceFiles(
         PRIVATE_SOURCES
 )
 
-if(NOT TARGET scripts)
-    list(FILTER PRIVATE_SOURCES EXCLUDE REGEX "/server/scripts/")
+set(STATIC_SCRIPT_SOURCES)
+if(TARGET scripts)
+    get_target_property(STATIC_SCRIPT_SOURCES scripts SOURCES)
+endif()
+
+# The script-loader target also exists for disabled/minimal profiles without the ICC implementation.
+if(NOT "${CMAKE_SOURCE_DIR}/src/server/scripts/Northrend/IcecrownCitadel/boss_blood_prince_council.cpp"
+        IN_LIST STATIC_SCRIPT_SOURCES)
+    list(FILTER PRIVATE_SOURCES EXCLUDE REGEX "/server/scripts/IcecrownCitadel/")
 endif()
 
 include_directories(
