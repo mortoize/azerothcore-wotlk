@@ -177,10 +177,12 @@ TEST_F(CharacterChangeMgrTest, AbsoluteCountAndAuthAcknowledgementRetainTheAccou
 {
     auto operation = Manager->Begin(989001, 0, "Outcometest");
     auto notification = Enqueue(operation, Snapshot());
+    auto observer = operation;
     operation.reset();
     CompleteWrite(CharacterDatabase, TransactionOutcome::Committed);
     Manager->Update(0);
     EXPECT_TRUE(sCharacterCache->HasCharacterCacheEntry(Guid()));
+    EXPECT_FALSE(observer->IsComplete());
     EXPECT_FALSE(Manager->IsLoadBlocked(989001));
     EXPECT_TRUE(Manager->IsAccountBusy(989001));
     CompleteRead(DatabaseResultFixture::Count(7));
@@ -201,6 +203,8 @@ TEST_F(CharacterChangeMgrTest, AbsoluteCountAndAuthAcknowledgementRetainTheAccou
     write->call();
     write.reset();
     Manager->Update(0);
+    EXPECT_TRUE(observer->IsComplete());
+    observer.reset();
     EXPECT_FALSE(Manager->IsAccountBusy(989001));
 }
 

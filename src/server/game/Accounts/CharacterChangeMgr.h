@@ -71,6 +71,8 @@ public:
     [[nodiscard]] uint32 GetGuid() const { return _lease->GetGuid(); }
     [[nodiscard]] std::string const& GetOwner() const { return _lease->Owner; }
     [[nodiscard]] bool IsAdmissionValid() const { return !_admission || _admission->Valid(); }
+    // Includes the Auth count acknowledgement when the operation requested a recount.
+    [[nodiscard]] bool IsComplete() const { return _phase == Phase::Done; }
 
 private:
     friend class CharacterChangeMgr;

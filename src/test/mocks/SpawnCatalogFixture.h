@@ -19,6 +19,7 @@
 #define SPAWN_CATALOG_FIXTURE_H
 
 #include "LootMgr.h"
+#include "MapMgr.h"
 #include "ObjectMgr.h"
 #include "QuestDef.h"
 #include "ScopedWorldMock.h"
@@ -39,6 +40,16 @@ protected:
     std::array<std::size_t, 3> fastSizes{};
     bool Installed = false;
     std::unique_ptr<ScopedWorldMock> World;
+
+    bool RegisterBaseTestMap(Map& map) { return sMapMgr->i_maps.emplace(map.GetId(), &map).second; }
+
+    void UnregisterBaseTestMap(Map& map)
+    {
+        auto& maps = sMapMgr->i_maps;
+        auto const found = maps.find(map.GetId());
+        if (found != maps.end() && found->second == &map)
+            maps.erase(found);
+    }
 
     void SetUp() override
     {

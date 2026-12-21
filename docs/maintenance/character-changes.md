@@ -34,9 +34,13 @@ could otherwise commit an obsolete value after a later update. A subsequent matc
 write alone does not establish that the old writer has closed.
 
 Native creation capacity uses actual local character rows plus other realms' recorded counts. The current
-realm's old Auth drift cannot create extra capacity. Playerbot bulk creation remains a separate bootstrap
-path which must complete with the realm closed before character admission begins; running it concurrently
-with native character creation is unsupported.
+realm's old Auth drift cannot create extra capacity. The paired Playerbot bulk bootstrap uses the same
+acknowledged character save, cache publication and absolute Auth count write. It remains startup-only,
+with the realm closed; running it concurrently with native character creation is unsupported.
+
+`CommitDirect` reports the character transaction outcome. A synchronous caller which also requires the
+Auth recount must check the operation's `IsComplete()` state before continuing. A committed character
+with an unacknowledged count remains protected; the Playerbot bootstrap refuses startup in that case.
 
 ## Uncertain transaction recovery
 

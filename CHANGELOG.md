@@ -4,6 +4,7 @@
 
 - Merge the reviewed AzerothCore history while preserving own policies, hooks and upstream author history.
 - Coordinate native character identity writes, commit outcomes, postcommit cache publication and absolute Auth recounts; document uncertain-writer recovery.
+- Expose acknowledged whole-operation completion for synchronous bootstrap callers, including the requested Auth count write.
 - Expose deterministic complete spawn candidates and world-phase invalidation for paired modules.
 - Clear mailbox refill state before retained tracked logout; preserve IP security inputs while applying database storage redaction.
 - Add deterministic and private native-MySQL transaction, spawn lifecycle, privacy and cooldown regressions.

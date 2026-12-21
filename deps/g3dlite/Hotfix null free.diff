@@ -1,0 +1,15 @@
+diff --git a/source/System.cpp b/source/System.cpp
+index 4a75d320b..0cb3ae1fd 100644
+--- a/source/System.cpp
++++ b/source/System.cpp
+@@ -1473,6 +1473,10 @@ void* System::realloc(void* block, size_t bytes) {
+ 
+ 
+ void System::free(void* p) {
++    if (!p)
++    {
++        return;
++    }
+ #ifndef NO_BUFFERPOOL
+     bufferpool->free(p);
+ #else

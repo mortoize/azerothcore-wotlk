@@ -159,6 +159,7 @@ public:
     void DoForAllMapsWithMapId(uint32 mapId, Worker&& worker);
 
 private:
+    friend class SpawnCatalogFixture;
     typedef std::unordered_map<uint32, Map*> MapMapType;
     typedef std::vector<bool> InstanceIds;
 
