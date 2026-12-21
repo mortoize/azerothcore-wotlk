@@ -15,9 +15,16 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "Containers.h"
 #include "CreatureScript.h"
+#include "ObjectAccessor.h"
 #include "ScriptedCreature.h"
+#include "SpellAuraEffects.h"
+#include "SpellInfo.h"
+#include "SpellScript.h"
+#include "SpellScriptLoader.h"
 #include "hellfire_ramparts.h"
+#include <vector>
 
 enum Says
 {
@@ -26,7 +33,8 @@ enum Says
     SAY_CURSE                   = 2,
     SAY_KILL                    = 3,
     SAY_DIE                     = 4,
-    SAY_WIPE                    = 5
+    SAY_WIPE                    = 5,
+    SAY_KNOCK                   = 6
 };
 
 enum Spells
@@ -34,7 +42,10 @@ enum Spells
     SPELL_SHADOW_BOLT           = 30686,
     SPELL_SUMMON_FIENDISH_HOUND = 30707,
     SPELL_TREACHEROUS_AURA      = 30695,
-    SPELL_DEMONIC_SHIELD        = 31901
+    SPELL_DEMONIC_SHIELD        = 31901,
+    SPELL_ORBITAL_STRIKE_TARGET = 35642,
+    SPELL_ORBITAL_STRIKE_WHIP   = 32185,
+    SPELL_ORBITAL_STRIKE_KNOCK  = 30637
 };
 
 struct boss_omor_the_unscarred : public BossAI
@@ -78,6 +89,10 @@ struct boss_omor_the_unscarred : public BossAI
         {
             DoCastSelf(SPELL_SUMMON_FIENDISH_HOUND);
             context.Repeat(15s);
+        }).Schedule(25s, [this](TaskContext context)
+        {
+            DoCastSelf(SPELL_ORBITAL_STRIKE_TARGET);
+            context.Repeat(23s, 30s);
         });
     }
 
@@ -137,7 +152,109 @@ private:
     bool _hasSpoken;
 };
 
+// 35642 - Orbital Strike Target
+class spell_omor_the_unscarred_orbital_strike_target : public SpellScript
+{
+    PrepareSpellScript(spell_omor_the_unscarred_orbital_strike_target);
+
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellInfo({ SPELL_ORBITAL_STRIKE_WHIP, SPELL_ORBITAL_STRIKE_KNOCK });
+    }
+
+    void FilterTargets(std::list<WorldObject*>& targets)
+    {
+        if (targets.size() <= 1)
+            return;
+
+        Unit* caster = GetCaster();
+        targets.remove_if([caster](WorldObject const* target)
+        {
+            return caster->GetExactDist2d(target) > 20.0f;
+        });
+        Acore::Containers::RandomResize(targets, 1);
+        _canContinue = true;
+    }
+
+    void HandleDummy(SpellEffIndex /*effIndex*/)
+    {
+        if (!_canContinue)
+            return;
+
+        Unit* caster = GetCaster();
+        Unit* target = GetHitUnit();
+        ObjectGuid const targetGuid = target->GetGUID();
+        caster->CastSpell(caster, SPELL_ORBITAL_STRIKE_WHIP, true);
+        caster->CastSpell(target, SPELL_ORBITAL_STRIKE_KNOCK, true);
+
+        // The knock can kill its target; resolve it again before touching threat or sending the text.
+        if (Unit* victim = ObjectAccessor::GetUnit(*caster, targetGuid))
+        {
+            if (Creature* creature = caster->ToCreature())
+                creature->AI()->Talk(SAY_KNOCK, victim);
+            if (caster->CanHaveThreatList())
+                caster->GetThreatMgr().ModifyThreatByPercent(victim, -100);
+        }
+    }
+
+    void Register() override
+    {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(
+            spell_omor_the_unscarred_orbital_strike_target::FilterTargets, EFFECT_0, TARGET_UNIT_SRC_AREA_ENEMY);
+        OnEffectHitTarget += SpellEffectFn(
+            spell_omor_the_unscarred_orbital_strike_target::HandleDummy, EFFECT_0, SPELL_EFFECT_DUMMY);
+    }
+
+private:
+    bool _canContinue = false;
+};
+
+// 32185 - Orbital Strike: the native periodic effect pulls falling players back with Shadow Whip.
+class spell_omor_the_unscarred_orbital_strike_whip : public AuraScript
+{
+    PrepareAuraScript(spell_omor_the_unscarred_orbital_strike_whip);
+
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellInfo({ spellInfo->Effects[EFFECT_0].TriggerSpell });
+    }
+
+    void OnPeriodic(AuraEffect const* aurEff)
+    {
+        PreventDefaultAction();
+        if (Creature* creature = GetTarget()->ToCreature())
+        {
+            // Pull damage can remove a threat reference; do not cast while iterating the threat container.
+            std::vector<ObjectGuid> fallingPlayers;
+            for (ThreatReference const* ref : creature->GetThreatMgr().GetUnsortedThreatList())
+            {
+                if (ref->IsOffline())
+                    continue;
+
+                Unit* victim = ref->GetVictim();
+                if (victim->IsPlayer() && victim->IsFalling())
+                    fallingPlayers.push_back(victim->GetGUID());
+            }
+
+            for (ObjectGuid const& guid : fallingPlayers)
+            {
+                if (Unit* victim = ObjectAccessor::GetUnit(*creature, guid))
+                    if (victim->IsAlive() && victim->IsFalling())
+                        creature->CastSpell(victim, aurEff->GetSpellInfo()->Effects[EFFECT_0].TriggerSpell, aurEff);
+            }
+        }
+    }
+
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(
+            spell_omor_the_unscarred_orbital_strike_whip::OnPeriodic, EFFECT_0, SPELL_AURA_PERIODIC_TRIGGER_SPELL);
+    }
+};
+
 void AddSC_boss_omor_the_unscarred()
 {
     RegisterHellfireRampartsCreatureAI(boss_omor_the_unscarred);
+    RegisterSpellScript(spell_omor_the_unscarred_orbital_strike_target);
+    RegisterSpellScript(spell_omor_the_unscarred_orbital_strike_whip);
 }

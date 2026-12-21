@@ -25,6 +25,11 @@ if(NOT "${CMAKE_SOURCE_DIR}/src/server/scripts/Northrend/IcecrownCitadel/boss_bl
     list(FILTER PRIVATE_SOURCES EXCLUDE REGEX "/server/scripts/IcecrownCitadel/")
 endif()
 
+if(NOT "${CMAKE_SOURCE_DIR}/src/server/scripts/Outland/HellfireCitadel/HellfireRamparts/boss_omor_the_unscarred.cpp"
+        IN_LIST STATIC_SCRIPT_SOURCES)
+    list(FILTER PRIVATE_SOURCES EXCLUDE REGEX "/server/scripts/HellfireRamparts/")
+endif()
+
 include_directories(
         "${CMAKE_CURRENT_SOURCE_DIR}/mocks"
 )
