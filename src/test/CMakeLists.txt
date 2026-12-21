@@ -14,6 +14,17 @@ CollectSourceFiles(
         PRIVATE_SOURCES
 )
 
+set(STATIC_SCRIPT_SOURCES)
+if(TARGET scripts)
+    get_target_property(STATIC_SCRIPT_SOURCES scripts SOURCES)
+endif()
+
+# The script-loader target also exists for disabled/minimal profiles without the ICC implementation.
+if(NOT "${CMAKE_SOURCE_DIR}/src/server/scripts/Northrend/IcecrownCitadel/boss_blood_prince_council.cpp"
+        IN_LIST STATIC_SCRIPT_SOURCES)
+    list(FILTER PRIVATE_SOURCES EXCLUDE REGEX "/server/scripts/IcecrownCitadel/")
+endif()
+
 include_directories(
         "${CMAKE_CURRENT_SOURCE_DIR}/mocks"
 )
@@ -50,10 +61,12 @@ endif()
 # Link modules library to tests so module code is available
 if(TARGET modules)
     target_link_libraries(unit_tests modules)
-    # Playerbots encounter helpers use RTTI supplied by native boss scripts.
-    if(TARGET scripts)
-        target_link_libraries(unit_tests scripts game)
-    endif()
+endif()
+
+# Script AI fixtures and Playerbots encounter helpers use the production script implementations.
+if(TARGET scripts)
+    target_include_directories(unit_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/server/scripts")
+    target_link_libraries(unit_tests scripts game)
 endif()
 
 add_test(
