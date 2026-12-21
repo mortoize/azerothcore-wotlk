@@ -362,7 +362,9 @@ public:
             throw ByteBufferPositionException(false, pos, sizeof(T), size());
         }
 
-        T val = *((T const*)&_storage[pos]);
+        // Packet fields need not be aligned for the host scalar type.
+        T val;
+        std::memcpy(&val, &_storage[pos], sizeof(T));
         EndianConvert(val);
         return val;
     }

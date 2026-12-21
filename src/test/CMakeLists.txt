@@ -72,6 +72,7 @@ add_executable(character_change_tests EXCLUDE_FROM_ALL
     server/game/Maps/SpawnCatalogQueryTest.cpp
     server/game/Maps/SpawnEntryCandidatesTest.cpp
     server/game/Server/CharCreateRulesTest.cpp
+    server/game/Server/ByteBufferAlignmentTest.cpp
     server/game/Server/NetworkPrivacyTest.cpp
     server/game/Spells/ItemCooldownDurationsTest.cpp)
 target_link_libraries(character_change_tests PRIVATE

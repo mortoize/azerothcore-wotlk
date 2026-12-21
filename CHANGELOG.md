@@ -9,6 +9,7 @@
 - Clear mailbox refill state before retained tracked logout; preserve IP security inputs while applying database storage redaction.
 - Add deterministic and private native-MySQL transaction, spawn lifecycle, privacy and cooldown regressions.
 - Fix sanitizer findings in empty DBC index growth, packed spell-name array copies and the G3D null-free path without changing the DBC layout.
+- Read unaligned packet scalars through byte copies; retain wire values, endian conversion, bounds checks and cursor behavior.
 - Exclude companion Git internals from Docker module copy layers while retaining the core revision bind mount.
 
 ## 2026.12.21-Mortoize-RC3 — 2026-12-21
