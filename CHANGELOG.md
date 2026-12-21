@@ -1,7 +1,8 @@
 # Changelog
 
-## 2026.12.21-Mortoize-RC2 — 2026-12-21
+## 2026.12.21-Mortoize-RC3 — 2026-12-21
 
+- Preserve the latest accepted own Dark Nucleus lifecycle fix (previously published as the independent RC2).
 - Standardize the established Mortoize identity, current product overview and separate version history.
 - Document independent maintenance, original authors and the unconditional upstream PR prohibition.
 - Route complete companion build, tests and Docker publication through WotLK Deployment.
