@@ -15,20 +15,51 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include "IntegrationTestFixture.h"
 #include "ScriptMgr.h"
 #include "Spell.h"
 #include "SpellInfoTestHelper.h"
 #include "SpellScript.h"
 #include "SpellScriptLoader.h"
+#include "TestCreature.h"
+#include "TestMap.h"
+#include "WorldMock.h"
 
 void AddSC_boss_omor_the_unscarred();
 
 namespace
 {
-class OmorOrbitalTargetingTest : public IntegrationTestFixture
+class OmorOrbitalTargetingTest : public testing::Test
 {
 protected:
+    void SetUp() override
+    {
+        PreviousWorld = std::move(sWorld);
+        auto* world = new testing::NiceMock<WorldMock>();
+        sWorld.reset(world);
+        static std::string empty;
+        ON_CALL(*world, GetDataPath()).WillByDefault(testing::ReturnRef(empty));
+        ON_CALL(*world, GetRealmName()).WillByDefault(testing::ReturnRef(empty));
+        TestMap::EnsureDBC();
+        Map = std::make_unique<TestMap>();
+    }
+
+    void TearDown() override
+    {
+        for (auto& actor : Actors)
+            actor->CleanupCombatState();
+        Actors.clear();
+        Map.reset();
+        sWorld = std::move(PreviousWorld);
+    }
+
+    TestCreature* AddCreature(uint32 guid, uint32 entry)
+    {
+        auto creature = std::make_unique<TestCreature>();
+        creature->SetupForCombatTest(Map.get(), guid, entry);
+        Actors.push_back(std::move(creature));
+        return Actors.back().get();
+    }
+
     std::list<WorldObject*> Filter(std::initializer_list<Position> positions)
     {
         SpellScriptLoader const* loader = nullptr;
@@ -48,13 +79,13 @@ protected:
         if (!loader)
             return {};
 
-        auto* caster = CreateTestCreature(700, 17308, TEST_FACTION_HOSTILE_TO_ALL);
+        auto* caster = AddCreature(700, 17308);
         caster->Relocate(0.0f, 0.0f, 0.0f);
         std::list<WorldObject*> targets;
         uint32 guid = 701;
         for (Position const& position : positions)
         {
-            auto* target = CreateTestCreature(guid++, 1, TEST_FACTION_HOSTILE_TO_MONSTERS);
+            auto* target = AddCreature(guid++, 1);
             target->Relocate(position);
             targets.push_back(target);
         }
@@ -75,6 +106,10 @@ protected:
         script->_FinishScriptCall();
         return targets;
     }
+
+    std::unique_ptr<IWorld> PreviousWorld;
+    std::unique_ptr<TestMap> Map;
+    std::vector<std::unique_ptr<TestCreature>> Actors;
 };
 
 TEST_F(OmorOrbitalTargetingTest, EmptyAndSingleTargetDoNotStartMultiTargetSelection)
