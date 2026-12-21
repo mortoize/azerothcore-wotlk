@@ -23,7 +23,7 @@
     {
       "name": "mod-mount-requirements",
       "repository": "https://github.com/mortoize/mod-mount-requirements.git",
-      "commit": "d37cd54743773d6d8c6ab6789a535db66940b57e"
+      "commit": "6b924cb60aaa006663ca25ebb957e9c6aa2e3efa"
     },
     {
       "name": "mod-playerbots",
