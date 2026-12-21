@@ -14,6 +14,10 @@ CollectSourceFiles(
         PRIVATE_SOURCES
 )
 
+if(NOT TARGET scripts)
+    list(FILTER PRIVATE_SOURCES EXCLUDE REGEX "/server/scripts/")
+endif()
+
 include_directories(
         "${CMAKE_CURRENT_SOURCE_DIR}/mocks"
 )
@@ -50,10 +54,12 @@ endif()
 # Link modules library to tests so module code is available
 if(TARGET modules)
     target_link_libraries(unit_tests modules)
-    # Playerbots encounter helpers use RTTI supplied by native boss scripts.
-    if(TARGET scripts)
-        target_link_libraries(unit_tests scripts game)
-    endif()
+endif()
+
+# Script AI fixtures and Playerbots encounter helpers use the production script implementations.
+if(TARGET scripts)
+    target_include_directories(unit_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/server/scripts")
+    target_link_libraries(unit_tests scripts game)
 endif()
 
 add_test(

@@ -16,12 +16,16 @@
  */
 
 #include "CreatureScript.h"
+#include "DarkNucleusAI.h"
+#include "MotionMaster.h"
+#include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "PassiveAI.h"
 #include "Player.h"
 #include "ScriptedCreature.h"
 #include "SpellAuraEffects.h"
 #include "SpellScriptLoader.h"
+#include "TargetedMovementGenerator.h"
 #include "icecrown_citadel.h"
 
 enum Texts
@@ -1193,81 +1197,136 @@ public:
     }
 };
 
+DarkNucleusAI::DarkNucleusAI(Creature* creature) : ScriptedAI(creature) {}
+
+void DarkNucleusAI::Reset()
+{
+    scheduler.CancelAll();
+    me->SetReactState(REACT_DEFENSIVE);
+    me->SetHover(true);
+    DoCastSelf(SPELL_SHADOW_RESONANCE_AURA, true);
+    scheduler.Schedule(1s,
+                       [this](TaskContext context)
+                       {
+                           RefreshTarget();
+                           context.Repeat();
+                       });
+}
+
+bool DarkNucleusAI::IsEncounterActive() const
+{
+    Creature* summoner = ObjectAccessor::GetCreature(*me, _summonerGuid);
+    return summoner && summoner->IsAlive() && summoner->IsEngaged() && !summoner->IsInEvadeMode();
+}
+
+void DarkNucleusAI::IsSummonedBy(WorldObject* summoner)
+{
+    if (!summoner || summoner->GetEntry() != NPC_PRINCE_KELESETH)
+        return;
+
+    _summonerGuid = summoner->GetGUID();
+    // A defensive summon cannot acquire its first target through line-of-sight
+    // aggro.
+    RefreshTarget();
+}
+
+void DarkNucleusAI::EnsureChase(Unit* victim)
+{
+    auto* chase =
+        dynamic_cast<ChaseMovementGenerator<Creature>*>(me->GetMotionMaster()->GetMotionSlot(MOTION_SLOT_ACTIVE));
+    if (!chase || chase->GetTarget() != victim)
+        DoStartMovement(victim);
+}
+
+void DarkNucleusAI::AttackStart(Unit* who)
+{
+    if (!who || !IsEncounterActive())
+        return;
+
+    ObjectGuid const victimGuid = who->GetGUID();
+    me->InterruptNonMeleeSpells(true, SPELL_SHADOW_RESONANCE_RESIST);
+    who = ObjectAccessor::GetUnit(*me, victimGuid);
+    if (!who)
+        return;
+
+    ScriptedAI::AttackStart(who);
+    who = me->GetVictim();
+    if (!who || who->GetGUID() != victimGuid)
+        return;
+
+    EnsureChase(who);
+    if (me->GetDistance(who) < 15.0f && me->IsWithinLOSInMap(who))
+        DoCast(who, SPELL_SHADOW_RESONANCE_RESIST);
+}
+
+void DarkNucleusAI::DamageTaken(Unit* attacker, uint32& /*damage*/, DamageEffectType type, SpellSchoolMask /*school*/)
+{
+    if (!attacker || attacker == me || (type != DIRECT_DAMAGE && type != SPELL_DIRECT_DAMAGE) || !IsEncounterActive())
+        return;
+
+    ObjectGuid const attackerGuid = attacker->GetGUID();
+    me->GetThreatMgr().ClearAllThreat();
+    if (Unit* target = ObjectAccessor::GetUnit(*me, attackerGuid))
+        me->AddThreat(target, 500000000.0f);
+
+    if (Unit* target = ObjectAccessor::GetUnit(*me, attackerGuid))
+        AttackStart(target);
+}
+
+void DarkNucleusAI::RefreshTarget()
+{
+    if (!IsEncounterActive())
+    {
+        me->InterruptNonMeleeSpells(true, SPELL_SHADOW_RESONANCE_RESIST);
+        me->AttackStop();
+        return;
+    }
+
+    Unit* victim = me->GetThreatMgr().GetCurrentVictim();
+    if (!victim)
+    {
+        me->InterruptNonMeleeSpells(true, SPELL_SHADOW_RESONANCE_RESIST);
+        me->AttackStop();
+        DoZoneInCombat();
+        victim = me->GetThreatMgr().GetCurrentVictim();
+    }
+
+    if (!victim || !me->CanCreatureAttack(victim))
+        return;
+
+    if (victim != me->GetVictim())
+    {
+        AttackStart(victim);
+        return;
+    }
+
+    if (me->GetDistance(victim) >= 15.0f || !me->IsWithinLOSInMap(victim))
+    {
+        me->InterruptNonMeleeSpells(true, SPELL_SHADOW_RESONANCE_RESIST);
+        EnsureChase(victim);
+    }
+    else if (!victim->HasAura(SPELL_SHADOW_RESONANCE_RESIST, me->GetGUID()))
+        DoCast(victim, SPELL_SHADOW_RESONANCE_RESIST);
+}
+
+void DarkNucleusAI::JustDied(Unit* /*killer*/)
+{
+    scheduler.CancelAll();
+    me->DespawnOrUnsummon(1ms);
+}
+
+void DarkNucleusAI::UpdateAI(uint32 diff)
+{
+    // SelectVictim would evade and reset the decay aura when the last victim disappears.
+    scheduler.Update(diff);
+}
+
 class npc_dark_nucleus : public CreatureScript
 {
 public:
-    npc_dark_nucleus() : CreatureScript("npc_dark_nucleus") { }
+    npc_dark_nucleus() : CreatureScript("npc_dark_nucleus") {}
 
-    struct npc_dark_nucleusAI : public ScriptedAI
-    {
-        npc_dark_nucleusAI(Creature* creature) : ScriptedAI(creature) {}
-
-        uint16 timer;
-
-        void Reset() override
-        {
-            timer = 0;
-            me->SetReactState(REACT_DEFENSIVE);
-            me->SetHover(true);
-            me->CastSpell(me, SPELL_SHADOW_RESONANCE_AURA, true);
-        }
-
-        void AttackStart(Unit* who) override
-        {
-            if (who != me->GetVictim())
-            {
-                me->InterruptNonMeleeSpells(true, 0, true);
-                me->CastSpell(who, SPELL_SHADOW_RESONANCE_RESIST, false);
-                me->ClearUnitState(UNIT_STATE_CASTING);
-            }
-            ScriptedAI::AttackStart(who);
-        }
-
-        void DamageTaken(Unit* attacker, uint32& /*damage*/, DamageEffectType det, SpellSchoolMask) override
-        {
-            if (!attacker || attacker == me || attacker == me->GetVictim() || (det != DIRECT_DAMAGE && det != SPELL_DIRECT_DAMAGE))
-                return;
-
-            me->GetThreatMgr().ClearAllThreat();
-            me->AddThreat(attacker, 500000000.0f);
-        }
-
-        void JustDied(Unit* /*killer*/) override
-        {
-            me->DespawnOrUnsummon(1ms);
-        }
-
-        void UpdateAI(uint32 diff) override
-        {
-            if (!UpdateVictim())
-            {
-                return;
-            }
-
-            if (timer <= diff)
-            {
-                timer = 1000;
-                if (Unit* victim = me->GetVictim())
-                {
-                    if (me->GetDistance(victim) < 15.0f && !victim->HasAura(SPELL_SHADOW_RESONANCE_RESIST, me->GetGUID()))
-                    {
-                        me->InterruptNonMeleeSpells(true, 0, true);
-                        me->CastSpell(victim, SPELL_SHADOW_RESONANCE_RESIST, false);
-                        me->ClearUnitState(UNIT_STATE_CASTING);
-                    }
-                }
-            }
-            else
-            {
-                timer -= diff;
-            }
-        }
-    };
-
-    CreatureAI* GetAI(Creature* creature) const override
-    {
-        return GetIcecrownCitadelAI<npc_dark_nucleusAI>(creature);
-    }
+    CreatureAI* GetAI(Creature* creature) const override { return GetIcecrownCitadelAI<DarkNucleusAI>(creature); }
 };
 
 class npc_ball_of_flame : public CreatureScript
