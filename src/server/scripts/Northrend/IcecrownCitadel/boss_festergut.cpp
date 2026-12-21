@@ -17,6 +17,7 @@
 
 #include "AchievementCriteriaScript.h"
 #include "CreatureScript.h"
+#include "FestergutTargeting.h"
 #include "ObjectMgr.h"
 #include "ScriptedCreature.h"
 #include "SharedDefines.h"
@@ -223,15 +224,9 @@ public:
                     break;
                 case EVENT_VILE_GAS:
                     {
-                        std::list<Unit*> targets;
-                        uint32 minTargets = RAID_MODE<uint32>(3, 8, 3, 8);
-                        SelectTargetList(targets, minTargets, SelectTargetMethod::Random, 0, -5.0f, true);
-                        float minDist = 0.0f;
-                        if (targets.size() >= minTargets)
-                            minDist = -5.0f;
-
-                        if (Unit* target = SelectTarget(SelectTargetMethod::Random, 0, minDist, true))
-                            me->CastSpell(target, SPELL_VILE_GAS, false);
+                        std::list<Unit*> targets = SelectFestergutVileGasTargets(*this, Is25ManRaid());
+                        for (Unit* target : targets)
+                            DoCast(target, SPELL_VILE_GAS);
                         events.ScheduleEvent(EVENT_VILE_GAS, 28s, 35s, 1);
                         break;
                     }
