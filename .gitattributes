@@ -28,3 +28,7 @@
 
 # Ignore sql/* files
 data/sql/*    linguist-documentation
+
+# Versioned repository artwork is binary-safe.
+*.png binary
+*.svg text eol=lf

@@ -137,3 +137,8 @@ e2e/go.work.sum
 
 .cache
 compile_commands.json
+
+# Local maintenance evidence and Python caches
+local/
+__pycache__/
+*.pyc

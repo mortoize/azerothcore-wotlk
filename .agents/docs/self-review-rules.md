@@ -63,7 +63,7 @@ Conflicting sources are stated, never silently resolved.
 
 ## Regression risk
 
-Automated test coverage is near zero, so this review is the main safety net against regressions.
+Native and module regression tests exist. Review their actual executed coverage and acceptance limits.
 Every change gets the full review; go deeper the farther it can reach:
 
 - Shared core C++ (`src/server/game/`, `src/common/`, widely-included headers): one fix can

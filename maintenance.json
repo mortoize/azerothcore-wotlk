@@ -1,0 +1,12 @@
+{
+  "repository": "mortoize/azerothcore-wotlk",
+  "title": "AzerothCore Playerbot",
+  "version": "2026.12.21-Mortoize-RC2",
+  "base_branch": "Playerbot",
+  "upstream_repository": "mod-playerbots/azerothcore-wotlk",
+  "upstream_pull_requests": "forbidden",
+  "integration": "history-preserving own-base merge",
+  "release_channel": "rc",
+  "integrated_validation": "mortoize/wotlk-deployment",
+  "native_client_acceptance": false
+}
