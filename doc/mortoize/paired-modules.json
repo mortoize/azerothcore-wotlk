@@ -23,7 +23,7 @@
     {
       "name": "mod-mount-requirements",
       "repository": "https://github.com/mortoize/mod-mount-requirements.git",
-      "commit": "6b924cb60aaa006663ca25ebb957e9c6aa2e3efa"
+      "commit": "76f588bd1bc11b9b56a05130ba289a2c211fb8a8"
     },
     {
       "name": "mod-playerbots",
@@ -43,7 +43,7 @@
     {
       "name": "mod-profession-services",
       "repository": "https://github.com/mortoize/mod-profession-services.git",
-      "commit": "a83d94c2db0854efac976cd1d0d36fbfc5d1843f"
+      "commit": "0b441402b4213660cee69d5cffa8038477fd1cfc"
     },
     {
       "name": "mod-portal-trade",
