@@ -34,6 +34,7 @@ class ProducerConsumerQueue;
 
 class SQLOperation;
 class TransactionBase;
+struct TransactionExecutionResult;
 
 // Base class for module-owned database pools, with the DatabaseWorkerPool API.
 // Flag each prepared statement by the calls that use it:
@@ -131,7 +132,8 @@ private:
     uint32 OpenConnections(InternalIndex type, uint8 numConnections);
 
     void Enqueue(SQLOperation* op);
-    bool TryDirectCommitTransaction(std::shared_ptr<TransactionBase> transaction);
+    bool TryDirectCommitTransaction(std::shared_ptr<TransactionBase> transaction,
+                                    TransactionExecutionResult* execution = nullptr);
 
     MySQLConnection* GetFreeConnection();
 

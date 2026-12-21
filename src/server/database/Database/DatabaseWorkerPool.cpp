@@ -299,42 +299,29 @@ TransactionCallback DatabaseWorkerPool<T>::AsyncCommitTransaction(SQLTransaction
     }
 #endif // ACORE_DEBUG
 
-    TransactionWithResultTask* task = new TransactionWithResultTask(transaction);
-    TransactionFuture result = task->GetFuture();
-    _transactionQueue->Push(std::unique_ptr<TransactionTask>(task), transaction->GetOrderingKeys());
-    return TransactionCallback(std::move(result));
+    auto task = std::make_unique<TransactionWithResultTask>(transaction);
+    auto callback = task->GetCallback();
+    _transactionQueue->Push(std::move(task), transaction->GetOrderingKeys());
+    return callback;
 }
 
 template <class T>
 void DatabaseWorkerPool<T>::DirectCommitTransaction(SQLTransaction<T>& transaction)
 {
+    DirectCommitTransactionDetailed(transaction);
+}
+
+template <class T>
+TransactionExecutionResult DatabaseWorkerPool<T>::DirectCommitTransactionDetailed(SQLTransaction<T>& transaction)
+{
     T* connection = GetFreeConnection();
-    int errorCode = connection->ExecuteTransaction(transaction);
-
-    if (!errorCode)
-    {
-        connection->Unlock();      // OK, operation succesful
-        return;
-    }
-
-    //! Handle MySQL Errno 1213 without extending deadlock to the core itself
-    /// @todo More elegant way
-    if (errorCode == ER_LOCK_DEADLOCK)
-    {
-        //todo: handle multiple sync threads deadlocking in a similar way as async threads
-        uint8 loopBreaker = 5;
-
-        for (uint8 i = 0; i < loopBreaker; ++i)
-        {
-            if (!connection->ExecuteTransaction(transaction))
-                break;
-        }
-    }
-
-    //! Clean up now.
-    transaction->Cleanup();
+    TransactionExecutionResult result;
+    int error = ExecuteTransactionWithDeadlockRetry(*connection, transaction, result, TransactionRetryMode::Direct);
+    if (error)
+        transaction->Cleanup();
 
     connection->Unlock();
+    return result;
 }
 
 template <class T>

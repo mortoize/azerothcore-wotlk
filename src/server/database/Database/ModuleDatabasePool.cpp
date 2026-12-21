@@ -445,14 +445,15 @@ TransactionCallback ModuleDatabasePool::AsyncCommitTransaction(std::shared_ptr<T
     if (_connections[IDX_ASYNC].empty())
     {
         TransactionPromise result;
-        result.set_value(TryDirectCommitTransaction(transaction));
-        return TransactionCallback(result.get_future());
+        auto execution = std::make_shared<TransactionExecutionResult>();
+        result.set_value(TryDirectCommitTransaction(transaction, execution.get()));
+        return TransactionCallback(result.get_future(), std::move(execution));
     }
 
-    TransactionWithResultTask* task = new TransactionWithResultTask(transaction);
-    TransactionFuture result = task->GetFuture();
-    Enqueue(task);
-    return TransactionCallback(std::move(result));
+    auto task = std::make_unique<TransactionWithResultTask>(transaction);
+    auto callback = task->GetCallback();
+    Enqueue(task.release());
+    return callback;
 }
 
 void ModuleDatabasePool::DirectCommitTransaction(std::shared_ptr<TransactionBase> transaction)
@@ -460,38 +461,30 @@ void ModuleDatabasePool::DirectCommitTransaction(std::shared_ptr<TransactionBase
     TryDirectCommitTransaction(transaction);
 }
 
-bool ModuleDatabasePool::TryDirectCommitTransaction(std::shared_ptr<TransactionBase> transaction)
+bool ModuleDatabasePool::TryDirectCommitTransaction(std::shared_ptr<TransactionBase> transaction,
+                                                    TransactionExecutionResult* execution)
 {
+    TransactionExecutionResult result;
     if (_connections[IDX_SYNCH].empty())
+    {
+        result.Outcome = TransactionOutcome::NotCommitted;
+        result.Failure = TransactionFailure::Cancelled;
+        if (execution)
+            *execution = result;
+
         return false;
-
-    MySQLConnection* conn = GetFreeConnection();
-    int errorCode = conn->ExecuteTransaction(transaction);
-    if (!errorCode)
-    {
-        conn->Unlock();
-        return true;
     }
 
-    bool committed = false;
+    MySQLConnection* connection = GetFreeConnection();
+    int error = ExecuteTransactionWithDeadlockRetry(*connection, transaction, result, TransactionRetryMode::Direct);
+    if (execution)
+        *execution = result;
 
-    //! Handle MySQL Errno 1213 without extending deadlock to the core itself
-    if (errorCode == ER_LOCK_DEADLOCK)
-    {
-        uint8 constexpr loopBreaker = 5;
-        for (uint8 i = 0; i < loopBreaker; ++i)
-        {
-            if (!conn->ExecuteTransaction(transaction))
-            {
-                committed = true;
-                break;
-            }
-        }
-    }
+    if (error)
+        transaction->Cleanup();
 
-    transaction->Cleanup();
-    conn->Unlock();
-    return committed;
+    connection->Unlock();
+    return result.IsCommitted();
 }
 
 void ModuleDatabasePool::KeepAlive()

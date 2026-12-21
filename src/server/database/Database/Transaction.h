@@ -18,14 +18,15 @@
 #ifndef _TRANSACTION_H
 #define _TRANSACTION_H
 
+#include <functional>
+#include <memory>
+#include <vector>
+
 #include "DatabaseEnvFwd.h"
 #include "Define.h"
 #include "SQLOperation.h"
 #include "StringFormat.h"
-#include <functional>
-#include <memory>
-#include <mutex>
-#include <vector>
+#include "TransactionExecutionResult.h"
 
 /*! Transactions, high level class. */
 class AC_DATABASE_API TransactionBase
@@ -119,7 +120,8 @@ protected:
     void CleanupOnFailure();
 
     std::shared_ptr<TransactionBase> m_trans;
-    static std::mutex _deadlockLock;
+    TransactionExecutionResult _executionResult;
+    bool _executionStarted = false;
 
 private:
     std::function<void()> _onFinished;
@@ -129,29 +131,60 @@ class AC_DATABASE_API TransactionWithResultTask : public TransactionTask
 {
 public:
     TransactionWithResultTask(std::shared_ptr<TransactionBase> trans) : TransactionTask(trans) {}
+    ~TransactionWithResultTask() override;
 
     TransactionFuture GetFuture() { return m_result.get_future(); }
+    TransactionCallback GetCallback();
 
 protected:
     bool Execute() override;
 
     TransactionPromise m_result;
+
+private:
+    void PublishResult();
+    std::shared_ptr<TransactionExecutionResult> _sharedResult = std::make_shared<TransactionExecutionResult>();
+    bool _completed = false;
 };
 
 class AC_DATABASE_API TransactionCallback
 {
 public:
     TransactionCallback(TransactionFuture&& future) : m_future(std::move(future)) {}
+    TransactionCallback(TransactionFuture&& future, std::shared_ptr<TransactionExecutionResult> result)
+        : m_future(std::move(future)), _executionResult(std::move(result))
+    {
+    }
     TransactionCallback(TransactionCallback&&) = default;
 
     TransactionCallback& operator=(TransactionCallback&&) = default;
 
-    void AfterComplete(std::function<void(bool)> callback) & { m_callback = std::move(callback); }
+    void AfterComplete(std::function<void(bool)> callback) &
+    {
+        _detailedCallback = {};
+        m_callback = std::move(callback);
+    }
+
+    // The worker publishes the result before its bool promise. Read it only after future completion.
+    void AfterCompleteDetailed(std::function<void(TransactionExecutionResult const&)> callback) &
+    {
+        m_callback = {};
+        _detailedCallback = std::move(callback);
+    }
 
     bool InvokeIfReady();
 
     TransactionFuture m_future;
     std::function<void(bool)> m_callback;
+
+private:
+    std::shared_ptr<TransactionExecutionResult> _executionResult;
+    std::function<void(TransactionExecutionResult const&)> _detailedCallback;
 };
+
+// Every retry reclassifies the last attempt. An uncertain COMMIT is never replayed.
+AC_DATABASE_API int ExecuteTransactionWithDeadlockRetry(MySQLConnection& connection,
+                                                        std::shared_ptr<TransactionBase> const& transaction,
+                                                        TransactionExecutionResult& result, TransactionRetryMode mode);
 
 #endif

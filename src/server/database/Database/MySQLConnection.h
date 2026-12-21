@@ -31,6 +31,7 @@ class ProducerConsumerQueue;
 class DatabaseWorker;
 class MySQLPreparedStatement;
 class SQLOperation;
+struct TransactionExecutionResult;
 
 enum ConnectionFlags
 {
@@ -69,9 +70,9 @@ public:
 
     bool PrepareStatements();
 
-    bool Execute(std::string_view sql);
+    virtual bool Execute(std::string_view sql);
     bool Execute(PreparedStatementBase* stmt);
-    ResultSet* Query(std::string_view sql);
+    virtual ResultSet* Query(std::string_view sql);
     PreparedResultSet* Query(PreparedStatementBase* stmt);
     bool _Query(std::string_view sql, MySQLResult** pResult, MySQLField** pFields, uint64* pRowCount, uint32* pFieldCount);
     bool _Query(PreparedStatementBase* stmt, MySQLPreparedStatement** mysqlStmt, MySQLResult** pResult, uint64* pRowCount, uint32* pFieldCount);
@@ -79,7 +80,8 @@ public:
     void BeginTransaction();
     void RollbackTransaction();
     void CommitTransaction();
-    int ExecuteTransaction(std::shared_ptr<TransactionBase> transaction);
+    virtual int ExecuteTransaction(std::shared_ptr<TransactionBase> transaction,
+                                   TransactionExecutionResult* result = nullptr);
     std::size_t EscapeString(char* to, char const* from, std::size_t length);
     void Ping();
 
@@ -100,6 +102,9 @@ protected:
 
     virtual void DoPrepareStatements() = 0;
     virtual bool _HandleMySQLErrno(uint32 errNo, char const* err = "", uint8 attempts = 5);
+    [[nodiscard]] virtual uint64 GetTransactionConnectionId() const;
+    uint32 _lastStatementError = 0;
+    bool _lastQuerySucceeded = false;
 
     typedef std::vector<std::unique_ptr<MySQLPreparedStatement>> PreparedStatementContainer;
 
@@ -111,8 +116,10 @@ protected:
     MySQLHandle* m_Mysql; //! MySQL Handle.
 
 private:
-    int ExecuteTransactionAttempt(std::shared_ptr<TransactionBase> const& transaction, bool& lostBeforeCommit);
-    int AbortTransaction(std::size_t queryCount, bool& lostBeforeCommit);
+    int ExecuteTransactionAttempt(std::shared_ptr<TransactionBase> const& transaction, bool& lostBeforeCommit,
+                                  TransactionExecutionResult& result);
+    int AbortTransaction(std::size_t queryCount, bool& lostBeforeCommit, TransactionExecutionResult& result);
+    void RollbackFailedTransaction(TransactionExecutionResult& result);
 
     ProducerConsumerQueue<SQLOperation*>* m_queue;      //! Queue shared with other asynchronous connections.
     std::unique_ptr<DatabaseWorker> m_worker;           //! Core worker task.

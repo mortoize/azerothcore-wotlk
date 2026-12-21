@@ -41,7 +41,13 @@ target_link_libraries(
         gtest_main
         gmock_main
         game-interface
+        mysql
 )
+
+# Exercise transaction error paths without linking the gameplay and module implementations.
+add_executable(transaction_outcome_tests EXCLUDE_FROM_ALL
+    server/game/Accounts/DatabaseTransactionOutcomeTest.cpp)
+target_link_libraries(transaction_outcome_tests PRIVATE acore-core-interface database mysql gtest_main)
 
 # Add module test sources if any modules registered tests
 get_property(MODULE_TEST_SOURCES GLOBAL PROPERTY ACORE_MODULE_TEST_SOURCES)

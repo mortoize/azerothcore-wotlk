@@ -187,8 +187,13 @@ bool MySQLConnection::PrepareStatements()
 
 bool MySQLConnection::Execute(std::string_view sql)
 {
+    _lastStatementError = 0;
+    _lastQuerySucceeded = false;
     if (!m_Mysql)
+    {
+        _lastStatementError = CR_SERVER_GONE_ERROR;
         return false;
+    }
 
     {
         uint32 _s = getMSTime();
@@ -196,6 +201,7 @@ bool MySQLConnection::Execute(std::string_view sql)
         if (mysql_query(m_Mysql, std::string(sql).c_str()))
         {
             uint32 lErrno = mysql_errno(m_Mysql);
+            _lastStatementError = lErrno;
 
             LOG_INFO("sql.sql", "SQL: {}", sql);
             LOG_ERROR("sql.sql", "[{}] {}", lErrno, mysql_error(m_Mysql));
@@ -214,8 +220,13 @@ bool MySQLConnection::Execute(std::string_view sql)
 
 bool MySQLConnection::Execute(PreparedStatementBase* stmt)
 {
+    _lastStatementError = 0;
+    _lastQuerySucceeded = false;
     if (!m_Mysql)
+    {
+        _lastStatementError = CR_SERVER_GONE_ERROR;
         return false;
+    }
 
     uint32 index = stmt->GetIndex();
 
@@ -235,13 +246,18 @@ bool MySQLConnection::Execute(PreparedStatementBase* stmt)
     if (mysql_stmt_bind_param(msql_STMT, msql_BIND))
 #endif
     {
-        uint32 lErrno = mysql_errno(m_Mysql);
-        LOG_ERROR("sql.sql", "SQL(p): {}\n [ERROR]: [{}] {}", m_mStmt->getQueryString(), lErrno, mysql_stmt_error(msql_STMT));
+        uint32 lErrno = mysql_stmt_errno(msql_STMT);
+        _lastStatementError = lErrno;
+        LOG_ERROR("sql.sql", "SQL(p): {}\n [ERROR]: [{}] {}", m_mStmt->getQueryString(), lErrno,
+                  mysql_stmt_error(msql_STMT));
 
-        if (_HandleMySQLErrno(lErrno, mysql_stmt_error(msql_STMT)))  // If it returns true, an error was handled successfully (i.e. reconnection)
-            return Execute(stmt);       // Try again
+        if (_HandleMySQLErrno(lErrno,
+                              mysql_stmt_error(msql_STMT)))  // If it returns true, an error was handled
+                                                             // successfully (i.e. reconnection)
+            return Execute(stmt);                            // Try again
 
-        // Reconnected inside a transaction: m_mStmt was replaced by the new connection's statements
+        // Reconnected inside a transaction: m_mStmt was replaced by the new
+        // connection's statements
         if (m_lostTransactionError)
             return false;
 
@@ -251,13 +267,18 @@ bool MySQLConnection::Execute(PreparedStatementBase* stmt)
 
     if (mysql_stmt_execute(msql_STMT))
     {
-        uint32 lErrno = mysql_errno(m_Mysql);
-        LOG_ERROR("sql.sql", "SQL(p): {}\n [ERROR]: [{}] {}", m_mStmt->getQueryString(), lErrno, mysql_stmt_error(msql_STMT));
+        uint32 lErrno = mysql_stmt_errno(msql_STMT);
+        _lastStatementError = lErrno;
+        LOG_ERROR("sql.sql", "SQL(p): {}\n [ERROR]: [{}] {}", m_mStmt->getQueryString(), lErrno,
+                  mysql_stmt_error(msql_STMT));
 
-        if (_HandleMySQLErrno(lErrno, mysql_stmt_error(msql_STMT)))  // If it returns true, an error was handled successfully (i.e. reconnection)
-            return Execute(stmt);       // Try again
+        if (_HandleMySQLErrno(lErrno,
+                              mysql_stmt_error(msql_STMT)))  // If it returns true, an error was handled
+                                                             // successfully (i.e. reconnection)
+            return Execute(stmt);                            // Try again
 
-        // Reconnected inside a transaction: m_mStmt was replaced by the new connection's statements
+        // Reconnected inside a transaction: m_mStmt was replaced by the new
+        // connection's statements
         if (m_lostTransactionError)
             return false;
 
@@ -273,8 +294,13 @@ bool MySQLConnection::Execute(PreparedStatementBase* stmt)
 
 bool MySQLConnection::_Query(PreparedStatementBase* stmt, MySQLPreparedStatement** mysqlStmt, MySQLResult** pResult, uint64* pRowCount, uint32* pFieldCount)
 {
+    _lastStatementError = 0;
+    _lastQuerySucceeded = false;
     if (!m_Mysql)
+    {
+        _lastStatementError = CR_SERVER_GONE_ERROR;
         return false;
+    }
 
     uint32 index = stmt->GetIndex();
 
@@ -295,11 +321,19 @@ bool MySQLConnection::_Query(PreparedStatementBase* stmt, MySQLPreparedStatement
     if (mysql_stmt_bind_param(msql_STMT, msql_BIND))
 #endif
     {
-        uint32 lErrno = mysql_errno(m_Mysql);
-        LOG_ERROR("sql.sql", "SQL(p): {}\n [ERROR]: [{}] {}", m_mStmt->getQueryString(), lErrno, mysql_stmt_error(msql_STMT));
+        uint32 lErrno = mysql_stmt_errno(msql_STMT);
+        _lastStatementError = lErrno;
+        LOG_ERROR("sql.sql", "SQL(p): {}\n [ERROR]: [{}] {}", m_mStmt->getQueryString(), lErrno,
+                  mysql_stmt_error(msql_STMT));
 
-        if (_HandleMySQLErrno(lErrno, mysql_stmt_error(msql_STMT)))  // If it returns true, an error was handled successfully (i.e. reconnection)
-            return _Query(stmt, mysqlStmt, pResult, pRowCount, pFieldCount);       // Try again
+        if (_HandleMySQLErrno(lErrno,
+                              mysql_stmt_error(msql_STMT)))  // If it returns true, an error was handled
+                                                             // successfully (i.e. reconnection)
+            return _Query(stmt, mysqlStmt, pResult, pRowCount,
+                          pFieldCount);  // Try again
+
+        if (m_lostTransactionError)
+            return false;
 
         m_mStmt->ClearParameters();
         return false;
@@ -307,11 +341,19 @@ bool MySQLConnection::_Query(PreparedStatementBase* stmt, MySQLPreparedStatement
 
     if (mysql_stmt_execute(msql_STMT))
     {
-        uint32 lErrno = mysql_errno(m_Mysql);
-        LOG_ERROR("sql.sql", "SQL(p): {}\n [ERROR]: [{}] {}", m_mStmt->getQueryString(), lErrno, mysql_stmt_error(msql_STMT));
+        uint32 lErrno = mysql_stmt_errno(msql_STMT);
+        _lastStatementError = lErrno;
+        LOG_ERROR("sql.sql", "SQL(p): {}\n [ERROR]: [{}] {}", m_mStmt->getQueryString(), lErrno,
+                  mysql_stmt_error(msql_STMT));
 
-        if (_HandleMySQLErrno(lErrno, mysql_stmt_error(msql_STMT)))  // If it returns true, an error was handled successfully (i.e. reconnection)
-            return _Query(stmt, mysqlStmt, pResult, pRowCount, pFieldCount);      // Try again
+        if (_HandleMySQLErrno(lErrno,
+                              mysql_stmt_error(msql_STMT)))  // If it returns true, an error was handled
+                                                             // successfully (i.e. reconnection)
+            return _Query(stmt, mysqlStmt, pResult, pRowCount,
+                          pFieldCount);  // Try again
+
+        if (m_lostTransactionError)
+            return false;
 
         m_mStmt->ClearParameters();
         return false;
@@ -325,11 +367,17 @@ bool MySQLConnection::_Query(PreparedStatementBase* stmt, MySQLPreparedStatement
     *pRowCount = mysql_stmt_affected_rows(msql_STMT);
     *pFieldCount = mysql_stmt_field_count(msql_STMT);
 
-    return true;
+    _lastQuerySucceeded = *pResult != nullptr;
+    if (!_lastQuerySucceeded)
+        _lastStatementError = mysql_stmt_errno(msql_STMT);
+
+    return _lastQuerySucceeded;
 }
 
 ResultSet* MySQLConnection::Query(std::string_view sql)
 {
+    _lastStatementError = 0;
+    _lastQuerySucceeded = false;
     if (sql.empty())
         return nullptr;
 
@@ -346,8 +394,13 @@ ResultSet* MySQLConnection::Query(std::string_view sql)
 
 bool MySQLConnection::_Query(std::string_view sql, MySQLResult** pResult, MySQLField** pFields, uint64* pRowCount, uint32* pFieldCount)
 {
+    _lastStatementError = 0;
+    _lastQuerySucceeded = false;
     if (!m_Mysql)
+    {
+        _lastStatementError = CR_SERVER_GONE_ERROR;
         return false;
+    }
 
     {
         uint32 _s = getMSTime();
@@ -355,6 +408,7 @@ bool MySQLConnection::_Query(std::string_view sql, MySQLResult** pResult, MySQLF
         if (mysql_query(m_Mysql, std::string(sql).c_str()))
         {
             uint32 lErrno = mysql_errno(m_Mysql);
+            _lastStatementError = lErrno;
             LOG_INFO("sql.sql", "SQL: {}", sql);
             LOG_ERROR("sql.sql", "[{}] {}", lErrno, mysql_error(m_Mysql));
 
@@ -372,7 +426,15 @@ bool MySQLConnection::_Query(std::string_view sql, MySQLResult** pResult, MySQLF
     }
 
     if (!*pResult)
+    {
+        _lastStatementError = mysql_errno(m_Mysql);
+        if (_lastStatementError)
+            _HandleMySQLErrno(_lastStatementError, mysql_error(m_Mysql));
+
         return false;
+    }
+
+    _lastQuerySucceeded = true;
 
     if (!*pRowCount)
     {
@@ -400,147 +462,172 @@ void MySQLConnection::CommitTransaction()
     Execute("COMMIT");
 }
 
-int MySQLConnection::ExecuteTransaction(std::shared_ptr<TransactionBase> transaction)
+uint64 MySQLConnection::GetTransactionConnectionId() const
 {
+    return m_Mysql ? mysql_thread_id(m_Mysql) : 0;
+}
+
+int MySQLConnection::ExecuteTransaction(std::shared_ptr<TransactionBase> transaction,
+                                        TransactionExecutionResult* execution)
+{
+    TransactionExecutionResult result;
     if (transaction->m_queries.empty())
+    {
+        result.Outcome = TransactionOutcome::NotCommitted;
+        result.Failure = TransactionFailure::Empty;
+        if (execution)
+            *execution = result;
+
         return -1;
+    }
 
-    // The server rolls back a transaction whose connection is lost, so one lost before COMMIT can run again
-    static constexpr uint8 MAX_TRANSACTION_ATTEMPTS = 3;
-
-    for (uint8 attempt = 1; ; ++attempt)
+    constexpr uint8 MAX_TRANSACTION_ATTEMPTS = 3;
+    uint8 attempt = 0;
+    int error = CR_UNKNOWN_ERROR;
+    do
     {
         bool lostBeforeCommit = false;
-        int errorCode = ExecuteTransactionAttempt(transaction, lostBeforeCommit);
+        result = {};
+        result.Attempts = ++attempt;
+        error = ExecuteTransactionAttempt(transaction, lostBeforeCommit, result);
+        if (!lostBeforeCommit || attempt == MAX_TRANSACTION_ATTEMPTS)
+            break;
 
-        if (!lostBeforeCommit)
-            return errorCode;
+        LOG_WARN("sql.sql", "Transaction connection closed before COMMIT; retrying the complete transaction.");
+    } while (attempt < MAX_TRANSACTION_ATTEMPTS);
 
-        if (attempt == MAX_TRANSACTION_ATTEMPTS)
-        {
-            LOG_ERROR("sql.sql", "Transaction lost its connection {} times. {} queries not executed.",
-                attempt, transaction->m_queries.size());
-            return errorCode;
-        }
+    if (execution)
+        *execution = result;
 
-        LOG_WARN("sql.sql", "Transaction lost its connection before COMMIT, running it again.");
-    }
+    return error;
 }
 
 int MySQLConnection::ExecuteTransactionAttempt(std::shared_ptr<TransactionBase> const& transaction,
-    bool& lostBeforeCommit)
+                                               bool& lostBeforeCommit, TransactionExecutionResult& result)
 {
-    std::vector<SQLElementData> const& queries = transaction->m_queries;
-
-    BeginTransaction();
+    result.ConnectionId = GetTransactionConnectionId();
+    result.Outcome = TransactionOutcome::NotCommitted;
+    result.Phase = TransactionPhase::Start;
+    result.Failure = TransactionFailure::StartFailed;
+    m_lostTransactionError = 0;
+    // Suppress statement replay if the START connection is lost.
     m_inTransaction = true;
+    if (!Execute("START TRANSACTION"))
+        return AbortTransaction(transaction->m_queries.size(), lostBeforeCommit, result);
 
-    for (auto const& data : queries)
+    for (auto const& data : transaction->m_queries)
     {
+        result.Phase = TransactionPhase::Statement;
+        result.Failure = TransactionFailure::StatementFailed;
         switch (data.type)
         {
             case SQL_ELEMENT_RAW_GUARD:
             {
-                std::unique_ptr<ResultSet> result(Query(std::get<std::string>(data.element)));
-                if (!result || !result->GetRowCount())
+                result.Phase = TransactionPhase::Guard;
+                std::unique_ptr<ResultSet> rows(Query(std::get<std::string>(data.element)));
+                if (!rows || !rows->GetRowCount())
                 {
-                    if (m_lostTransactionError)
-                        return AbortTransaction(queries.size(), lostBeforeCommit);
-
-                    RollbackTransaction();
-                    m_inTransaction = false;
-                    return -2;
+                    result.Failure =
+                        _lastQuerySucceeded ? TransactionFailure::GuardRejected : TransactionFailure::GuardQueryFailed;
+                    return AbortTransaction(transaction->m_queries.size(), lostBeforeCommit, result);
                 }
+
                 break;
             }
             case SQL_ELEMENT_GUARD:
             {
-                PreparedStatementBase* statement = std::get<PreparedStatementBase*>(data.element);
-                std::unique_ptr<PreparedResultSet> result(Query(statement));
-                if (!result || !result->GetRowCount())
+                result.Phase = TransactionPhase::Guard;
+                std::unique_ptr<PreparedResultSet> rows(Query(std::get<PreparedStatementBase*>(data.element)));
+                if (!rows || !rows->GetRowCount())
                 {
-                    if (m_lostTransactionError) return AbortTransaction(queries.size(), lostBeforeCommit);
-                    RollbackTransaction(); m_inTransaction = false;
-                    // A business precondition failed; no statement following the guard has run.
-                    return -2;
+                    result.Failure =
+                        _lastQuerySucceeded ? TransactionFailure::GuardRejected : TransactionFailure::GuardQueryFailed;
+                    return AbortTransaction(transaction->m_queries.size(), lostBeforeCommit, result);
                 }
+
                 break;
             }
             case SQL_ELEMENT_PREPARED:
-            {
-                PreparedStatementBase* stmt = nullptr;
+                if (!Execute(std::get<PreparedStatementBase*>(data.element)))
+                    return AbortTransaction(transaction->m_queries.size(), lostBeforeCommit, result);
 
-                try
-                {
-                    stmt = std::get<PreparedStatementBase*>(data.element);
-                }
-                catch (std::bad_variant_access const& ex)
-                {
-                    LOG_FATAL("sql.sql", "> PreparedStatementBase not found in SQLElementData. {}", ex.what());
-                    ABORT();
-                }
-
-                ASSERT(stmt);
-
-                if (!Execute(stmt))
-                    return AbortTransaction(queries.size(), lostBeforeCommit);
-            }
-            break;
+                break;
             case SQL_ELEMENT_RAW:
-            {
-                std::string sql{};
+                if (!Execute(std::get<std::string>(data.element)))
+                    return AbortTransaction(transaction->m_queries.size(), lostBeforeCommit, result);
 
-                try
-                {
-                    sql = std::get<std::string>(data.element);
-                }
-                catch (std::bad_variant_access const& ex)
-                {
-                    LOG_FATAL("sql.sql", "> std::string not found in SQLElementData. {}", ex.what());
-                    ABORT();
-                }
-
-                ASSERT(!sql.empty());
-
-                if (!Execute(sql))
-                    return AbortTransaction(queries.size(), lostBeforeCommit);
-            }
-            break;
+                break;
         }
     }
 
-    // we might encounter errors during certain queries, and depending on the kind of error
-    // we might want to restart the transaction. So to prevent data loss, we only clean up when it's all done.
-    // This is done in calling functions DatabaseWorkerPool<T>::DirectCommitTransaction and TransactionTask::Execute,
-    // and not while iterating over every element.
-
-    CommitTransaction();
-    m_inTransaction = false;
-
-    if (m_lostTransactionError)
+    result.Phase = TransactionPhase::Commit;
+    if (!Execute("COMMIT"))
     {
-        LOG_ERROR("sql.sql", "Lost the connection during COMMIT. The transaction may or may not have been written, "
-            "so it is not run again.");
-        return std::exchange(m_lostTransactionError, 0);
+        result.Outcome = TransactionOutcome::Indeterminate;
+        result.Failure = TransactionFailure::CommitFailed;
+        result.ErrorCode = m_lostTransactionError ? m_lostTransactionError
+                           : _lastStatementError  ? _lastStatementError
+                                                  : CR_UNKNOWN_ERROR;
+        if (!m_lostTransactionError)
+            RollbackFailedTransaction(result);
+
+        m_inTransaction = false;
+        m_lostTransactionError = 0;
+        LOG_ERROR("sql.sql",
+                  "Uncertain COMMIT on connection {} (error {}); transaction "
+                  "replay is forbidden.",
+                  result.ConnectionId, result.ErrorCode);
+        return result.ErrorCode;
     }
 
+    m_inTransaction = false;
+    result.Outcome = TransactionOutcome::Committed;
+    result.Failure = TransactionFailure::None;
     return 0;
 }
 
-int MySQLConnection::AbortTransaction(std::size_t queryCount, bool& lostBeforeCommit)
+void MySQLConnection::RollbackFailedTransaction(TransactionExecutionResult& result)
 {
-    // The server already rolled the transaction back when the connection was lost
+    if (!Execute("ROLLBACK"))
+    {
+        result.RollbackErrorCode = m_lostTransactionError ? m_lostTransactionError
+                                   : _lastStatementError  ? _lastStatementError
+                                                          : CR_UNKNOWN_ERROR;
+        if (!m_lostTransactionError)
+        {
+            // A failed rollback must not leave the old connection available for a
+            // later COMMIT.
+            m_inTransaction = true;
+            _HandleMySQLErrno(CR_SERVER_LOST);
+        }
+
+        m_lostTransactionError = 0;
+    }
+
+    m_inTransaction = false;
+}
+
+int MySQLConnection::AbortTransaction(std::size_t queryCount, bool& lostBeforeCommit,
+                                      TransactionExecutionResult& result)
+{
+    result.Outcome = TransactionOutcome::NotCommitted;
     if (m_lostTransactionError)
     {
         lostBeforeCommit = true;
-        return std::exchange(m_lostTransactionError, 0);
+        result.ErrorCode = std::exchange(m_lostTransactionError, 0);
+        m_inTransaction = false;
+        return result.ErrorCode;
     }
 
-    LOG_WARN("sql.sql", "Transaction aborted. {} queries not executed.", queryCount);
-    int errorCode = GetLastError();
-    m_inTransaction = false;
-    RollbackTransaction();
-    return errorCode;
+    if (result.Failure != TransactionFailure::GuardRejected)
+        result.ErrorCode = _lastStatementError ? _lastStatementError : CR_UNKNOWN_ERROR;
+
+    RollbackFailedTransaction(result);
+    LOG_WARN("sql.sql",
+             "Transaction aborted before COMMIT; {} statements in the "
+             "transaction, error {}.",
+             queryCount, result.ErrorCode);
+    return result.ErrorCode ? static_cast<int>(result.ErrorCode) : -2;
 }
 
 std::size_t MySQLConnection::EscapeString(char* to, char const* from, std::size_t length)
@@ -561,7 +648,7 @@ bool PingOperation::Execute()
 
 uint32 MySQLConnection::GetLastError()
 {
-    return mysql_errno(m_Mysql);
+    return _lastStatementError ? _lastStatementError : m_Mysql ? mysql_errno(m_Mysql) : CR_SERVER_GONE_ERROR;
 }
 
 bool MySQLConnection::LockIfReady()
@@ -718,7 +805,7 @@ bool MySQLConnection::_HandleMySQLErrno(uint32 errNo, char const* err, uint8 att
                 // It's possible this attempted reconnect throws 2006 at us.
                 // To prevent crazy recursive calls, sleep here.
                 std::this_thread::sleep_for(3s); // Sleep 3 seconds
-                return _HandleMySQLErrno(lErrno, mysql_error(m_Mysql), attempts); // Call self (recursive)
+                return _HandleMySQLErrno(lErrno, m_Mysql ? mysql_error(m_Mysql) : "Connection not open", attempts);
             }
             [[fallthrough]];
         }

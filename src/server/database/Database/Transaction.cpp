@@ -16,18 +16,28 @@
  */
 
 #include "Transaction.h"
+
+#include <mysqld_error.h>
+
+#include <algorithm>
+#include <mutex>
+#include <utility>
+
 #include "Errors.h"
 #include "Log.h"
 #include "MySQLConnection.h"
 #include "PreparedStatement.h"
 #include "Timer.h"
-#include <algorithm>
-#include <mysqld_error.h>
-#include <sstream>
-#include <thread>
-#include <utility>
 
-std::mutex TransactionTask::_deadlockLock;
+namespace
+{
+    std::mutex transactionDeadlockLock;
+}
+
+bool TransactionExecutionResult::CanRetryDeadlock() const
+{
+    return Outcome == TransactionOutcome::NotCommitted && ErrorCode == ER_LOCK_DEADLOCK;
+}
 
 constexpr Milliseconds DEADLOCK_MAX_RETRY_TIME_MS = 1min;
 
@@ -153,99 +163,120 @@ void TransactionBase::Cleanup()
     _lifetimes.clear();
 }
 
-bool TransactionTask::Execute()
+int ExecuteTransactionWithDeadlockRetry(MySQLConnection& connection,
+                                        std::shared_ptr<TransactionBase> const& transaction,
+                                        TransactionExecutionResult& result, TransactionRetryMode mode)
 {
-    int errorCode = TryExecute();
-
-    if (!errorCode)
-        return true;
-
-    if (errorCode == ER_LOCK_DEADLOCK)
+    uint32 attempts = 0;
+    auto execute = [&]
     {
-        std::ostringstream threadIdStream;
-        threadIdStream << std::this_thread::get_id();
-        std::string threadId = threadIdStream.str();
+        int error = connection.ExecuteTransaction(transaction, &result);
+        attempts += result.Attempts;
+        result.Attempts = attempts;
+        return error;
+    };
 
-        {
-            // Make sure only 1 async thread retries a transaction so they don't keep dead-locking each other
-            std::lock_guard<std::mutex> lock(_deadlockLock);
+    int error = execute();
+    if (!result.CanRetryDeadlock())
+        return error;
 
-            for (Milliseconds loopDuration{}, startMSTime = GetTimeMS(); loopDuration <= DEADLOCK_MAX_RETRY_TIME_MS;
-                 loopDuration = GetMSTimeDiffToNow(startMSTime))
-            {
-                if (!TryExecute())
-                    return true;
+    std::unique_lock<std::mutex> retryLock;
+    if (mode == TransactionRetryMode::Asynchronous)
+        retryLock = std::unique_lock(transactionDeadlockLock);
 
-                LOG_WARN("sql.sql", "Deadlocked SQL Transaction, retrying. Loop timer: {} ms, Thread Id: {}",
-                         loopDuration.count(), threadId);
-            }
-        }
+    constexpr uint8 DIRECT_MAX_RETRIES = 5;
+    Milliseconds const started = GetTimeMS();
+    for (uint32 retry = 0; result.CanRetryDeadlock(); ++retry)
+    {
+        if (mode == TransactionRetryMode::Direct ? retry >= DIRECT_MAX_RETRIES
+                                                 : GetMSTimeDiffToNow(started) > DEADLOCK_MAX_RETRY_TIME_MS)
+            break;
 
-        LOG_ERROR("sql.sql", "Fatal deadlocked SQL Transaction, it will not be retried anymore. Thread Id: {}",
-                  threadId);
+        error = execute();
     }
 
-    // Clean up now.
-    CleanupOnFailure();
-
-    return false;
+    return error;
 }
 
-int TransactionTask::TryExecute() { return m_conn->ExecuteTransaction(m_trans); }
+bool TransactionTask::Execute()
+{
+    _executionStarted = true;
+    int error = TryExecute();
+    if (error)
+        CleanupOnFailure();
+
+    return !error;
+}
+
+int TransactionTask::TryExecute()
+{
+    return ExecuteTransactionWithDeadlockRetry(*m_conn, m_trans, _executionResult, TransactionRetryMode::Asynchronous);
+}
 
 void TransactionTask::CleanupOnFailure() { m_trans->Cleanup(); }
 
-bool TransactionWithResultTask::Execute()
+TransactionWithResultTask::~TransactionWithResultTask()
 {
-    int errorCode = TryExecute();
-    if (!errorCode)
+    if (!_completed)
     {
-        m_result.set_value(true);
-        return true;
-    }
-
-    if (errorCode == ER_LOCK_DEADLOCK)
-    {
-        std::ostringstream threadIdStream;
-        threadIdStream << std::this_thread::get_id();
-        std::string threadId = threadIdStream.str();
-
+        if (!_executionStarted)
         {
-            // Make sure only 1 async thread retries a transaction so they don't keep dead-locking each other
-            std::lock_guard<std::mutex> lock(_deadlockLock);
-
-            for (Milliseconds loopDuration{}, startMSTime = GetTimeMS(); loopDuration <= DEADLOCK_MAX_RETRY_TIME_MS;
-                 loopDuration = GetMSTimeDiffToNow(startMSTime))
-            {
-                if (!TryExecute())
-                {
-                    m_result.set_value(true);
-                    return true;
-                }
-
-                LOG_WARN("sql.sql", "Deadlocked SQL Transaction, retrying. Loop timer: {} ms, Thread Id: {}",
-                         loopDuration.count(), threadId);
-            }
+            _executionResult.Outcome = TransactionOutcome::NotCommitted;
+            _executionResult.Failure = TransactionFailure::Cancelled;
         }
 
-        LOG_ERROR("sql.sql", "Fatal deadlocked SQL Transaction, it will not be retried anymore. Thread Id: {}",
-                  threadId);
+        PublishResult();
     }
+}
 
-    // Clean up now.
-    CleanupOnFailure();
-    m_result.set_value(false);
+TransactionCallback TransactionWithResultTask::GetCallback()
+{
+    return TransactionCallback(GetFuture(), _sharedResult);
+}
 
-    return false;
+void TransactionWithResultTask::PublishResult()
+{
+    *_sharedResult = _executionResult;
+    _completed = true;
+    m_result.set_value(_executionResult.IsCommitted());
+}
+
+bool TransactionWithResultTask::Execute()
+{
+    _executionStarted = true;
+    int error = TryExecute();
+    PublishResult();
+    if (error)
+        CleanupOnFailure();
+
+    return !error;
 }
 
 bool TransactionCallback::InvokeIfReady()
 {
-    if (m_future.valid() && m_future.wait_for(0s) == std::future_status::ready)
+    if (!m_future.valid() || m_future.wait_for(0s) != std::future_status::ready)
+        return false;
+
+    bool committed = false;
+    TransactionExecutionResult result;
+    try
     {
-        m_callback(m_future.get());
-        return true;
+        committed = m_future.get();
+        if (_executionResult)
+            result = *_executionResult;
+    }
+    catch (std::future_error const&)
+    {
+        result.Failure = TransactionFailure::BrokenPromise;
+        LOG_ERROR("sql.sql",
+                  "Transaction completion lost its promise; the outcome "
+                  "remains uncertain.");
     }
 
-    return false;
+    if (_detailedCallback)
+        _detailedCallback(result);
+    else if (m_callback)
+        m_callback(committed);
+
+    return true;
 }
