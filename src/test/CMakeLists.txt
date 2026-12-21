@@ -46,7 +46,9 @@ target_link_libraries(
 
 # Exercise transaction error paths without linking the gameplay and module implementations.
 add_executable(transaction_outcome_tests EXCLUDE_FROM_ALL
-    server/game/Accounts/DatabaseTransactionOutcomeTest.cpp)
+    server/game/Accounts/DatabaseTransactionOutcomeTest.cpp
+    server/game/Accounts/CharacterChangeRegistryTest.cpp)
+target_include_directories(transaction_outcome_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/server/game/Accounts")
 target_link_libraries(transaction_outcome_tests PRIVATE acore-core-interface database mysql gtest_main)
 
 # Add module test sources if any modules registered tests

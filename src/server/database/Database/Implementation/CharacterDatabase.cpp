@@ -29,6 +29,16 @@ void CharacterDatabaseConnection::DoPrepareStatements()
     PrepareStatement(CHAR_DEL_EXPIRED_BANS, "UPDATE character_banned SET active = 0 WHERE unbandate <= UNIX_TIMESTAMP() AND unbandate <> bandate", CONNECTION_ASYNC);
     PrepareStatement(CHAR_SEL_DATA_BY_NAME, "SELECT guid, account, name, gender, race, class, level FROM characters WHERE deleteDate IS NULL AND name = ?", CONNECTION_BOTH);
     PrepareStatement(CHAR_SEL_DATA_BY_GUID, "SELECT guid, account, name, gender, race, class, level FROM characters WHERE deleteDate IS NULL AND guid = ?", CONNECTION_BOTH);
+    PrepareStatement(CHAR_SEL_CHANGE_GUID_COUNT, "SELECT COUNT(*) FROM characters WHERE guid=?", CONNECTION_BOTH);
+    PrepareStatement(CHAR_GUARD_CHANGE_IDENTITY,
+                     "SELECT 1 FROM characters WHERE guid=? AND account=? AND name=? FOR UPDATE", CONNECTION_BOTH);
+    PrepareStatement(CHAR_SEL_CHANGE_NAME_COUNT, "SELECT COUNT(*) FROM characters WHERE name=? AND guid<>?",
+                     CONNECTION_BOTH);
+    PrepareStatement(CHAR_SEL_CHANGE_IDENTITY,
+                     "SELECT "
+                     "account,name,race,class,gender,level,at_login,COALESCE(deleteInfos_Account,0),COALESCE("
+                     "deleteInfos_Name,''),COALESCE(deleteDate,0) FROM characters WHERE guid=?",
+                     CONNECTION_BOTH);
     PrepareStatement(CHAR_SEL_CHECK_NAME, "SELECT 1 FROM characters WHERE name = ?", CONNECTION_BOTH);
     PrepareStatement(CHAR_SEL_CHECK_GUID, "SELECT 1 FROM characters WHERE guid = ?", CONNECTION_SYNCH);
     PrepareStatement(CHAR_SEL_SUM_CHARS, "SELECT COUNT(guid) FROM characters WHERE account = ?", CONNECTION_BOTH);

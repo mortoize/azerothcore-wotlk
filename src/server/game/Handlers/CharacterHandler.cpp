@@ -15,6 +15,8 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <limits>
+
 #include "AccountMgr.h"
 #include "AreaDefines.h"
 #include "ArenaTeamMgr.h"
@@ -23,6 +25,7 @@
 #include "CalendarMgr.h"
 #include "CharacterAdmissionMgr.h"
 #include "CharacterCache.h"
+#include "CharacterChangeMgr.h"
 #include "CharacterPackets.h"
 #include "Chat.h"
 #include "Common.h"
@@ -64,42 +67,26 @@
 #include "WorldPacket.h"
 #include "WorldSession.h"
 #include "WorldSessionMgr.h"
-#include <limits>
 
 namespace
 {
-    // Shared by the steps of one character creation or race/faction change; the last one to go releases the name
-    // it reserved
-    class CharacterChangeLock
+    CharacterChangeSnapshot ChangeSnapshot(ObjectGuid guid, uint32 account, std::string const& name)
     {
-    public:
-        CharacterChangeLock() = default;
-        CharacterChangeLock(CharacterChangeLock const&) = delete;
-        CharacterChangeLock& operator=(CharacterChangeLock const&) = delete;
-
-        ~CharacterChangeLock()
+        CharacterChangeSnapshot snapshot;
+        snapshot.Guid = guid.GetCounter();
+        snapshot.AccountId = account;
+        snapshot.Name = name;
+        if (auto current = sCharacterCache->GetCharacterCacheByGuid(guid))
         {
-            // A session gone before its commit completed never caches the character the commit may still save:
-            // keep its name reserved
-            if (!_reservedName.empty() && !_commitPending)
-                sCharacterCache->ReleaseCharacterName(_reservedName);
+            snapshot.PreviousName = current->Name;
+            snapshot.Gender = current->Sex;
+            snapshot.Race = current->Race;
+            snapshot.Class = current->Class;
+            snapshot.Level = current->Level;
         }
 
-        void SetCommitPending(bool pending) { _commitPending = pending; }
-
-        bool ReserveName(std::string const& name)
-        {
-            if (!sCharacterCache->ReserveCharacterName(name))
-                return false;
-
-            _reservedName = name;
-            return true;
-        }
-
-    private:
-        std::string _reservedName;
-        bool _commitPending = false;
-    };
+        return snapshot;
+    }
 
     bool AllowsBothTeams(WorldSession* session)
     {
@@ -458,287 +445,310 @@ void WorldSession::HandleCharCreateOpcode(WorldPacket& recvData)
         return;
     }
 
-    // Every step below holds createLock, so the creation runs until the last one is gone
-    std::shared_ptr<CharacterChangeLock> createLock = std::make_shared<CharacterChangeLock>();
+    auto createLock = CharacterChangeMgr::Instance().Begin(GetAccountId(), 0, createInfo->Name);
+    if (!createLock)
+    {
+        SendCharCreate(CharacterChangeMgr::Instance().IsNameBusy(createInfo->Name) ||
+                               sCharacterCache->IsCharacterNameReserved(createInfo->Name) ||
+                               sCharacterCache->GetCharacterGuidByName(createInfo->Name)
+                           ? CHAR_CREATE_NAME_IN_USE
+                           : CHAR_CREATE_ERROR);
+        return;
+    }
+
     _charChangeLock = createLock;
 
-    CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHECK_NAME);
+    CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHANGE_NAME_COUNT);
     stmt->SetData(0, createInfo->Name);
+    stmt->SetData(1, uint32(0));
 
-    _queryProcessor.AddCallback(CharacterDatabase.AsyncQuery(stmt)
-    .WithChainingPreparedCallback([this, createLock](QueryCallback& queryCallback, PreparedQueryResult result)
-    {
-        if (PlayerLoading() || GetPlayer())
-        {
-            SendCharCreate(CHAR_CREATE_ERROR);
-            return;
-        }
-
-        if (result)
-        {
-            SendCharCreate(CHAR_CREATE_NAME_IN_USE);
-            return;
-        }
-
-        LoginDatabasePreparedStatement* stmt = LoginDatabase.GetPreparedStatement(LOGIN_SEL_SUM_REALM_CHARACTERS);
-        stmt->SetData(0, GetAccountId());
-        queryCallback.SetNextQuery(LoginDatabase.AsyncQuery(stmt));
-    })
-    .WithChainingPreparedCallback([this, createLock](QueryCallback& queryCallback, PreparedQueryResult result)
-    {
-        if (PlayerLoading() || GetPlayer())
-        {
-            SendCharCreate(CHAR_CREATE_ERROR);
-            return;
-        }
-
-        uint64 acctCharCount = 0;
-        if (result)
-        {
-            Field* fields = result->Fetch();
-            acctCharCount = uint64(fields[0].Get<double>());
-        }
-
-        if (acctCharCount >= static_cast<uint64>(sWorld->getIntConfig(CONFIG_CHARACTERS_PER_ACCOUNT)))
-        {
-            SendCharCreate(CHAR_CREATE_ACCOUNT_LIMIT);
-            return;
-        }
-
-        CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_SUM_CHARS);
-        stmt->SetData(0, GetAccountId());
-        queryCallback.SetNextQuery(CharacterDatabase.AsyncQuery(stmt));
-    })
-    .WithChainingPreparedCallback([this, createInfo, createLock](
-        QueryCallback& queryCallback, PreparedQueryResult result)
-    {
-        if (PlayerLoading() || GetPlayer())
-        {
-            SendCharCreate(CHAR_CREATE_ERROR);
-            return;
-        }
-
-        if (result)
-        {
-            Field* fields = result->Fetch();
-            createInfo->CharCount = uint32(fields[0].Get<uint64>());
-
-            if (createInfo->CharCount >= sWorld->getIntConfig(CONFIG_CHARACTERS_PER_REALM))
-            {
-                SendCharCreate(CHAR_CREATE_SERVER_LIMIT);
-                return;
-            }
-        }
-
-        bool allowTwoSideAccounts = AllowsBothTeams(this);
-        uint32 skipCinematics = sWorld->getIntConfig(CONFIG_SKIP_CINEMATICS);
-
-        std::function<void(PreparedQueryResult)> finalizeCharacterCreation =
-            [this, createInfo, createLock](PreparedQueryResult result)
-        {
-            if (PlayerLoading() || GetPlayer())
-            {
-                SendCharCreate(CHAR_CREATE_ERROR);
-                return;
-            }
-
-            if (!sScriptMgr->CanAccountCreateCharacter(GetAccountId(), createInfo->Race, createInfo->Class))
-            {
-                SendCharCreate(CHAR_CREATE_DISABLED);
-                return;
-            }
-            bool haveSameRace = false;
-            uint32 heroicReqLevel = sWorld->getIntConfig(CONFIG_CHARACTER_CREATING_MIN_LEVEL_FOR_HEROIC_CHARACTER);
-            bool const deathKnightFlagAlreadySet = HasAccountFlag(ACCOUNT_FLAG_DEATH_KNIGHT_OK); // Account flag is superior to level requirement.
-            bool hasHeroicReqLevel = (heroicReqLevel == 0) || deathKnightFlagAlreadySet;
-            bool allowTwoSideAccounts = AllowsBothTeams(this);
-            uint32 skipCinematics = sWorld->getIntConfig(CONFIG_SKIP_CINEMATICS);
-            bool checkDeathKnightReqs = !HasPermission(rbac::RBAC_PERM_SKIP_CHECK_CHARACTER_CREATION_DEATH_KNIGHT) && createInfo->Class == CLASS_DEATH_KNIGHT;
-
-            if (result)
-            {
-                TeamId teamId = Player::TeamIdForRace(createInfo->Race);
-                uint32 freeDeathKnightSlots = sWorld->getIntConfig(CONFIG_HEROIC_CHARACTERS_PER_REALM);
-
-                Field* field = result->Fetch();
-                uint8 accRace = field[1].Get<uint8>();
-
-                if (checkDeathKnightReqs)
+    _queryProcessor.AddCallback(
+        CharacterDatabase.AsyncQuery(stmt)
+            .WithChainingPreparedCallback(
+                [this, createInfo, createLock](QueryCallback& queryCallback, PreparedQueryResult result)
                 {
-                    uint8 accClass = field[2].Get<uint8>();
-                    if (accClass == CLASS_DEATH_KNIGHT)
+                    if (PlayerLoading() || GetPlayer())
                     {
-                        if (freeDeathKnightSlots > 0)
-                            --freeDeathKnightSlots;
-
-                        if (freeDeathKnightSlots == 0)
-                        {
-                            SendCharCreate(CHAR_CREATE_UNIQUE_CLASS_LIMIT);
-                            return;
-                        }
-                    }
-
-                    if (!hasHeroicReqLevel)
-                    {
-                        uint8 accLevel = field[0].Get<uint8>();
-                        if (accLevel >= heroicReqLevel)
-                            hasHeroicReqLevel = true;
-                    }
-                }
-
-                // need to check team only for first character
-                /// @todo what to if account already has characters of both races?
-                if (!allowTwoSideAccounts)
-                {
-                    uint32 accTeam = 0;
-                    if (accRace > 0)
-                        accTeam = Player::TeamIdForRace(accRace);
-
-                    if (accTeam != teamId)
-                    {
-                        SendCharCreate(CHAR_CREATE_PVP_TEAMS_VIOLATION);
+                        SendCharCreate(CHAR_CREATE_ERROR);
                         return;
                     }
-                }
 
-                // search same race for cinematic or same class if need
-                /// @todo check if cinematic already shown? (already logged in?; cinematic field)
-                while ((skipCinematics == 1 && !haveSameRace) || createInfo->Class == CLASS_DEATH_KNIGHT)
-                {
-                    if (!result->NextRow())
-                        break;
-
-                    field = result->Fetch();
-                    accRace = field[1].Get<uint8>();
-
-                    if (!haveSameRace)
-                        haveSameRace = createInfo->Race == accRace;
-
-                    if (checkDeathKnightReqs)
+                    if (!result)
                     {
-                        uint8 acc_class = field[2].Get<uint8>();
-                        if (acc_class == CLASS_DEATH_KNIGHT)
-                        {
-                            if (freeDeathKnightSlots > 0)
-                                --freeDeathKnightSlots;
+                        SendCharCreate(CHAR_CREATE_ERROR);
+                        return;
+                    }
 
-                            if (freeDeathKnightSlots == 0)
+                    if (result->Fetch()[0].Get<uint64>())
+                    {
+                        SendCharCreate(CHAR_CREATE_NAME_IN_USE);
+                        return;
+                    }
+
+                    LoginDatabasePreparedStatement* stmt =
+                        LoginDatabase.GetPreparedStatement(LOGIN_SEL_CHANGE_OTHER_REALM_COUNT);
+                    stmt->SetData(0, GetAccountId());
+                    stmt->SetData(1, realm.Id.Realm);
+                    queryCallback.SetNextQuery(LoginDatabase.AsyncQuery(stmt));
+                })
+            .WithChainingPreparedCallback(
+                [this, createInfo, createLock](QueryCallback& queryCallback, PreparedQueryResult result)
+                {
+                    if (PlayerLoading() || GetPlayer())
+                    {
+                        SendCharCreate(CHAR_CREATE_ERROR);
+                        return;
+                    }
+
+                    if (!result)
+                    {
+                        SendCharCreate(CHAR_CREATE_ERROR);
+                        return;
+                    }
+
+                    createInfo->OtherRealmCharCount = result->Fetch()[0].Get<uint64>();
+                    if (createInfo->OtherRealmCharCount >=
+                        static_cast<uint64>(sWorld->getIntConfig(CONFIG_CHARACTERS_PER_ACCOUNT)))
+                    {
+                        SendCharCreate(CHAR_CREATE_ACCOUNT_LIMIT);
+                        return;
+                    }
+
+                    CharacterDatabasePreparedStatement* stmt =
+                        CharacterDatabase.GetPreparedStatement(CHAR_SEL_SUM_CHARS);
+                    stmt->SetData(0, GetAccountId());
+                    queryCallback.SetNextQuery(CharacterDatabase.AsyncQuery(stmt));
+                })
+            .WithChainingPreparedCallback(
+                [this, createInfo, createLock](QueryCallback& queryCallback, PreparedQueryResult result)
+                {
+                    if (PlayerLoading() || GetPlayer())
+                    {
+                        SendCharCreate(CHAR_CREATE_ERROR);
+                        return;
+                    }
+
+                    if (!result)
+                    {
+                        SendCharCreate(CHAR_CREATE_ERROR);
+                        return;
+                    }
+
+                    uint64 const localCount = result->Fetch()[0].Get<uint64>();
+                    if (localCount >= sWorld->getIntConfig(CONFIG_CHARACTERS_PER_REALM))
+                    {
+                        SendCharCreate(CHAR_CREATE_SERVER_LIMIT);
+                        return;
+                    }
+
+                    createInfo->CharCount = uint32(localCount);
+                    if (createInfo->OtherRealmCharCount + createInfo->CharCount >=
+                        static_cast<uint64>(sWorld->getIntConfig(CONFIG_CHARACTERS_PER_ACCOUNT)))
+                    {
+                        SendCharCreate(CHAR_CREATE_ACCOUNT_LIMIT);
+                        return;
+                    }
+
+                    bool allowTwoSideAccounts = AllowsBothTeams(this);
+                    uint32 skipCinematics = sWorld->getIntConfig(CONFIG_SKIP_CINEMATICS);
+
+                    std::function<void(PreparedQueryResult)> finalizeCharacterCreation =
+                        [this, createInfo, createLock](PreparedQueryResult result)
+                    {
+                        if (PlayerLoading() || GetPlayer())
+                        {
+                            SendCharCreate(CHAR_CREATE_ERROR);
+                            return;
+                        }
+
+                        if (!sScriptMgr->CanAccountCreateCharacter(GetAccountId(), createInfo->Race, createInfo->Class))
+                        {
+                            SendCharCreate(CHAR_CREATE_DISABLED);
+                            return;
+                        }
+                        bool haveSameRace = false;
+                        uint32 heroicReqLevel =
+                            sWorld->getIntConfig(CONFIG_CHARACTER_CREATING_MIN_LEVEL_FOR_HEROIC_CHARACTER);
+                        bool const deathKnightFlagAlreadySet = HasAccountFlag(
+                            ACCOUNT_FLAG_DEATH_KNIGHT_OK);  // Account flag is superior to level requirement.
+                        bool hasHeroicReqLevel = (heroicReqLevel == 0) || deathKnightFlagAlreadySet;
+                        bool allowTwoSideAccounts = AllowsBothTeams(this);
+                        uint32 skipCinematics = sWorld->getIntConfig(CONFIG_SKIP_CINEMATICS);
+                        bool checkDeathKnightReqs =
+                            !HasPermission(rbac::RBAC_PERM_SKIP_CHECK_CHARACTER_CREATION_DEATH_KNIGHT) &&
+                            createInfo->Class == CLASS_DEATH_KNIGHT;
+
+                        if (result)
+                        {
+                            TeamId teamId = Player::TeamIdForRace(createInfo->Race);
+                            uint32 freeDeathKnightSlots = sWorld->getIntConfig(CONFIG_HEROIC_CHARACTERS_PER_REALM);
+
+                            Field* field = result->Fetch();
+                            uint8 accRace = field[1].Get<uint8>();
+
+                            if (checkDeathKnightReqs)
                             {
-                                SendCharCreate(CHAR_CREATE_UNIQUE_CLASS_LIMIT);
+                                uint8 accClass = field[2].Get<uint8>();
+                                if (accClass == CLASS_DEATH_KNIGHT)
+                                {
+                                    if (freeDeathKnightSlots > 0)
+                                        --freeDeathKnightSlots;
+
+                                    if (freeDeathKnightSlots == 0)
+                                    {
+                                        SendCharCreate(CHAR_CREATE_UNIQUE_CLASS_LIMIT);
+                                        return;
+                                    }
+                                }
+
+                                if (!hasHeroicReqLevel)
+                                {
+                                    uint8 accLevel = field[0].Get<uint8>();
+                                    if (accLevel >= heroicReqLevel)
+                                        hasHeroicReqLevel = true;
+                                }
+                            }
+
+                            // need to check team only for first character
+                            /// @todo what to if account already has characters of both races?
+                            if (!allowTwoSideAccounts)
+                            {
+                                uint32 accTeam = 0;
+                                if (accRace > 0)
+                                    accTeam = Player::TeamIdForRace(accRace);
+
+                                if (accTeam != teamId)
+                                {
+                                    SendCharCreate(CHAR_CREATE_PVP_TEAMS_VIOLATION);
+                                    return;
+                                }
+                            }
+
+                            // search same race for cinematic or same class if need
+                            /// @todo check if cinematic already shown? (already logged in?; cinematic field)
+                            while ((skipCinematics == 1 && !haveSameRace) || createInfo->Class == CLASS_DEATH_KNIGHT)
+                            {
+                                if (!result->NextRow())
+                                    break;
+
+                                field = result->Fetch();
+                                accRace = field[1].Get<uint8>();
+
+                                if (!haveSameRace)
+                                    haveSameRace = createInfo->Race == accRace;
+
+                                if (checkDeathKnightReqs)
+                                {
+                                    uint8 acc_class = field[2].Get<uint8>();
+                                    if (acc_class == CLASS_DEATH_KNIGHT)
+                                    {
+                                        if (freeDeathKnightSlots > 0)
+                                            --freeDeathKnightSlots;
+
+                                        if (freeDeathKnightSlots == 0)
+                                        {
+                                            SendCharCreate(CHAR_CREATE_UNIQUE_CLASS_LIMIT);
+                                            return;
+                                        }
+                                    }
+
+                                    if (!hasHeroicReqLevel)
+                                    {
+                                        uint8 acc_level = field[0].Get<uint8>();
+                                        if (acc_level >= heroicReqLevel)
+                                            hasHeroicReqLevel = true;
+                                    }
+                                }
+                            }
+                        }
+
+                        if (checkDeathKnightReqs)
+                        {
+                            if (!deathKnightFlagAlreadySet && hasHeroicReqLevel)
+                                UpdateAccountFlag(ACCOUNT_FLAG_DEATH_KNIGHT_OK);
+
+                            if (!hasHeroicReqLevel)
+                            {
+                                SendCharCreate(CHAR_CREATE_LEVEL_REQUIREMENT);
                                 return;
                             }
                         }
 
-                        if (!hasHeroicReqLevel)
+                        std::shared_ptr<Player> newChar(new Player(this),
+                                                        [](Player* ptr)
+                                                        {
+                                                            // Only when player is created correctly do clean
+                                                            if (ptr->HasAtLoginFlag(AT_LOGIN_FIRST))
+                                                            {
+                                                                ptr->CleanupsBeforeDelete();
+                                                            }
+                                                            delete ptr;
+                                                        });
+
+                        newChar->GetMotionMaster()->Initialize();
+                        if (!newChar->Create(sObjectMgr->GetGenerator<HighGuid::Player>().Generate(), createInfo.get()))
                         {
-                            uint8 acc_level = field[0].Get<uint8>();
-                            if (acc_level >= heroicReqLevel)
-                                hasHeroicReqLevel = true;
-                        }
-                    }
-                }
-            }
-
-            if (checkDeathKnightReqs)
-            {
-                if (!deathKnightFlagAlreadySet && hasHeroicReqLevel)
-                    UpdateAccountFlag(ACCOUNT_FLAG_DEATH_KNIGHT_OK);
-
-                if (!hasHeroicReqLevel)
-                {
-                    SendCharCreate(CHAR_CREATE_LEVEL_REQUIREMENT);
-                    return;
-                }
-            }
-
-            // Check name uniqueness in the same step as saving to database, and keep the name until the character
-            // is cached
-            if (!createLock->ReserveName(createInfo->Name))
-            {
-                SendCharCreate(CHAR_CREATE_NAME_IN_USE);
-                return;
-            }
-
-            std::shared_ptr<Player> newChar(new Player(this), [](Player* ptr)
-            {
-                // Only when player is created correctly do clean
-                if (ptr->HasAtLoginFlag(AT_LOGIN_FIRST))
-                {
-                    ptr->CleanupsBeforeDelete();
-                }
-                delete ptr;
-            });
-
-            newChar->GetMotionMaster()->Initialize();
-            if (!newChar->Create(sObjectMgr->GetGenerator<HighGuid::Player>().Generate(), createInfo.get()))
-            {
-                // Player not create (race/class/etc problem?)
-                SendCharCreate(CHAR_CREATE_ERROR);
-                return;
-            }
-
-            if ((haveSameRace && skipCinematics == 1) || skipCinematics == 2)
-                newChar->setCinematic(1);                         // not show intro
-
-            newChar->SetAtLoginFlag(AT_LOGIN_FIRST);              // First login
-
-            CharacterDatabaseTransaction characterTransaction = CharacterDatabase.BeginTransaction();
-            LoginDatabaseTransaction trans = LoginDatabase.BeginTransaction();
-
-            // Player created, save it now
-            newChar->SaveToDB(characterTransaction, true, false);
-            createInfo->CharCount++;
-
-            LoginDatabasePreparedStatement* stmt = LoginDatabase.GetPreparedStatement(LOGIN_REP_REALM_CHARACTERS);
-            // realmcharacters.numchars is TINYINT UNSIGNED
-            stmt->SetData(0, uint8(std::min<uint32>(createInfo->CharCount, 255)));
-            stmt->SetData(1, GetAccountId());
-            stmt->SetData(2, realm.Id.Realm);
-            trans->Append(stmt);
-
-            trans->AddOrderingKey(GetAccountId());
-            trans->KeepAlive(createInfo->Admission);
-            characterTransaction->KeepAlive(createInfo->Admission);
-            LoginDatabase.CommitTransaction(trans);
-
-            createLock->SetCommitPending(true);
-            AddTransactionCallback(CharacterDatabase.AsyncCommitTransaction(characterTransaction))
-                .AfterComplete(
-                    [this, newChar = std::move(newChar), admission = createInfo->Admission, createLock](bool success)
-                    {
-                        createLock->SetCommitPending(false);
-                        if (admission && !admission->Valid())
-                        {
+                            // Player not create (race/class/etc problem?)
                             SendCharCreate(CHAR_CREATE_ERROR);
                             return;
                         }
-                        if (success)
-                        {
-                            LOG_INFO("entities.player.character", "Account: {} (IP: {}) Create Character: {} {}",
-                                     GetAccountId(), GetRemoteAddress(), newChar->GetName(),
-                                     newChar->GetGUID().ToString());
-                            sScriptMgr->OnPlayerCreate(newChar.get());
-                            sCharacterCache->AddCharacterCacheEntry(
-                                newChar->GetGUID(), GetAccountId(), newChar->GetName(), newChar->getGender(),
-                                newChar->getRace(), newChar->getClass(), newChar->GetLevel());
-                            SendCharCreate(CHAR_CREATE_SUCCESS);
-                        }
-                        else
-                            SendCharCreate(CHAR_CREATE_ERROR);
-                    });
-        };
 
-        if (allowTwoSideAccounts && !skipCinematics && createInfo->Class != CLASS_DEATH_KNIGHT)
-        {
-            finalizeCharacterCreation(PreparedQueryResult(nullptr));
-            return;
-        }
+                        if ((haveSameRace && skipCinematics == 1) || skipCinematics == 2)
+                            newChar->setCinematic(1);  // not show intro
 
-        CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHAR_CREATE_INFO);
-        stmt->SetData(0, GetAccountId());
-        stmt->SetData(1, (skipCinematics == 1 || createInfo->Class == CLASS_DEATH_KNIGHT) ? sWorld->getIntConfig(CONFIG_CHARACTERS_PER_REALM) : 1);
-        queryCallback.WithPreparedCallback(std::move(finalizeCharacterCreation)).SetNextQuery(CharacterDatabase.AsyncQuery(stmt));
-    }));
+                        newChar->SetAtLoginFlag(AT_LOGIN_FIRST);  // First login
+
+                        CharacterDatabaseTransaction characterTransaction = CharacterDatabase.BeginTransaction();
+                        newChar->SaveToDB(characterTransaction, true, false);
+                        characterTransaction->KeepAlive(createInfo->Admission);
+                        CharacterChangeSnapshot snapshot;
+                        snapshot.Guid = newChar->GetGUID().GetCounter();
+                        snapshot.AccountId = GetAccountId();
+                        snapshot.Name = newChar->GetName();
+                        snapshot.Gender = newChar->getGender();
+                        snapshot.Race = newChar->getRace();
+                        snapshot.Class = newChar->getClass();
+                        snapshot.Level = newChar->GetLevel();
+                        snapshot.Witness = CharacterChangeWitness::FreshGuid;
+                        AddTransactionCallback(CharacterChangeMgr::Instance().Commit(createLock, characterTransaction,
+                                                                                     std::move(snapshot), true))
+                            .AfterComplete(
+                                [this, newChar = std::move(newChar), admission = createInfo->Admission,
+                                 createLock](bool success)
+                                {
+                                    if (admission && !admission->Valid())
+                                    {
+                                        SendCharCreate(CHAR_CREATE_ERROR);
+                                        return;
+                                    }
+                                    if (success)
+                                    {
+                                        LOG_INFO("entities.player.character",
+                                                 "Account: {} (IP: {}) Create Character: {} {}", GetAccountId(),
+                                                 GetRemoteAddress(), newChar->GetName(), newChar->GetGUID().ToString());
+                                        sScriptMgr->OnPlayerCreate(newChar.get());
+                                        SendCharCreate(CHAR_CREATE_SUCCESS);
+                                    }
+                                    else
+                                        SendCharCreate(CHAR_CREATE_ERROR);
+                                });
+                    };
+
+                    if (allowTwoSideAccounts && !skipCinematics && createInfo->Class != CLASS_DEATH_KNIGHT)
+                    {
+                        finalizeCharacterCreation(PreparedQueryResult(nullptr));
+                        return;
+                    }
+
+                    CharacterDatabasePreparedStatement* stmt =
+                        CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHAR_CREATE_INFO);
+                    stmt->SetData(0, GetAccountId());
+                    stmt->SetData(1, (skipCinematics == 1 || createInfo->Class == CLASS_DEATH_KNIGHT)
+                                         ? sWorld->getIntConfig(CONFIG_CHARACTERS_PER_REALM)
+                                         : 1);
+                    queryCallback.WithPreparedCallback(std::move(finalizeCharacterCreation))
+                        .SetNextQuery(CharacterDatabase.AsyncQuery(stmt));
+                }));
 }
 
 void WorldSession::HandleCharDeleteOpcode(WorldPacket& recvData)
@@ -802,16 +812,29 @@ void WorldSession::HandleCharDeleteOpcode(WorldPacket& recvData)
         return;
     }
 
-    LOG_INFO("entities.player.character", "Account: {}, IP: {} deleted character: {}, {}, Level: {}", accountId, GetRemoteAddress(), name, guid.ToString(), level);
-
     // To prevent hook failure, place hook before removing reference from DB
     sScriptMgr->OnPlayerDelete(guid, initAccountId); // To prevent race conditioning, but as it also makes sense, we hand the accountId over for successful delete.
     sCalendarMgr->RemoveAllPlayerEventsAndInvites(guid);
-    Player::DeleteFromDB(guid.GetCounter(), GetAccountId(), true, false);
+    Optional<TransactionCallback> completion;
+    if (!Player::DeleteFromDBChecked(guid.GetCounter(), GetAccountId(), true, false, &completion))
+    {
+        sScriptMgr->OnPlayerFailedDelete(guid, initAccountId);
+        SendCharDelete(CHAR_DELETE_FAILED);
+        return;
+    }
 
-    sWorld->UpdateRealmCharCount(GetAccountId());
+    completion->AfterComplete(
+        [this, accountId, name, guid, level](bool committed)
+        {
+            if (committed)
+                LOG_INFO("entities.player.character", "Account: {}, IP: {} deleted character: {}, {}, Level: {}",
+                         accountId, GetRemoteAddress(), name, guid.ToString(), level);
+            else
+                sScriptMgr->OnPlayerFailedDelete(guid, accountId);
 
-    SendCharDelete(CHAR_DELETE_SUCCESS);
+            SendCharDelete(committed ? CHAR_DELETE_SUCCESS : CHAR_DELETE_FAILED);
+        });
+    AddTransactionCallback(std::move(*completion));
 }
 
 void WorldSession::HandlePlayerLoginOpcode(WorldPacket& recvData)
@@ -1532,7 +1555,7 @@ void WorldSession::HandleShowingCloakOpcode(WorldPackets::Character::ShowingCloa
 
 void WorldSession::HandleCharRenameOpcode(WorldPacket& recvData)
 {
-    if (PlayerLoading() || GetPlayer())
+    if (PlayerLoading() || GetPlayer() || !_charChangeLock.expired())
     {
         recvData.rfinish();
         SendCharRename(CHAR_CREATE_ERROR, nullptr);
@@ -1561,6 +1584,22 @@ void WorldSession::HandleCharRenameOpcode(WorldPacket& recvData)
         }
     }
 
+    if (sCharacterCache->GetCharacterAccountIdByGuid(renameInfo->Guid) != GetAccountId())
+    {
+        SendCharRename(CHAR_CREATE_ERROR, renameInfo.get());
+        return;
+    }
+
+    renameInfo->Operation =
+        CharacterChangeMgr::Instance().Begin(GetAccountId(), renameInfo->Guid.GetCounter(), renameInfo->Name);
+    if (!renameInfo->Operation)
+    {
+        SendCharRename(CHAR_CREATE_ERROR, renameInfo.get());
+        return;
+    }
+
+    _charChangeLock = renameInfo->Operation;
+
     // Ensure that the character belongs to the current account, that rename at login is enabled
     // and that there is no character with the desired new name
     CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_FREE_NAME);
@@ -1575,14 +1614,15 @@ void WorldSession::HandleCharRenameOpcode(WorldPacket& recvData)
 
 void WorldSession::HandleCharRenameCallBack(std::shared_ptr<CharacterRenameInfo> renameInfo, PreparedQueryResult result)
 {
-    if (!result)
+    if (!result || !renameInfo->Operation)
     {
         SendCharRename(CHAR_CREATE_ERROR, renameInfo.get());
         return;
     }
 
     ObjectGuid::LowType const requestedGuidLow = renameInfo->Guid.GetCounter();
-    if (!CharacterAdmissionMgr::Instance().CanChange(requestedGuidLow) || PlayerLoading() || GetPlayer() ||
+    if (!CharacterAdmissionMgr::Instance().CanChange(requestedGuidLow, renameInfo->Operation->GetOwner()) ||
+        PlayerLoading() || GetPlayer() ||
         ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(requestedGuidLow)) ||
         sWorldSessionMgr->FindOfflineSessionForCharacterGUID(requestedGuidLow))
     {
@@ -1621,15 +1661,26 @@ void WorldSession::HandleCharRenameCallBack(std::shared_ptr<CharacterRenameInfo>
         renameTransaction->Append(stmt);
     }
 
-    CharacterDatabase.CommitTransaction(renameTransaction);
+    auto snapshot = ChangeSnapshot(renameInfo->Guid, GetAccountId(), renameInfo->Name);
+    snapshot.PreviousName = oldName;
+    snapshot.Witness = CharacterChangeWitness::LoginFlagRemoved;
+    snapshot.RemovedLoginFlags = AT_LOGIN_RENAME;
+    AddTransactionCallback(
+        CharacterChangeMgr::Instance().Commit(renameInfo->Operation, renameTransaction, std::move(snapshot), false))
+        .AfterComplete(
+            [this, renameInfo, oldName](bool committed)
+            {
+                if (!committed)
+                {
+                    SendCharRename(CHAR_CREATE_ERROR, renameInfo.get());
+                    return;
+                }
 
-    LOG_INFO("entities.player.character", "Account: {} (IP: {}), Character [{}] (guid: {}) Changed name to: {}",
-             GetAccountId(), GetRemoteAddress(), oldName, guidLow, renameInfo->Name);
-
-    SendCharRename(RESPONSE_SUCCESS, renameInfo.get());
-
-    // xinef: update global data
-    sCharacterCache->UpdateCharacterData(renameInfo->Guid, renameInfo->Name);
+                LOG_INFO("entities.player.character",
+                         "Account: {} (IP: {}), Character [{}] (guid: {}) Changed name to: {}", GetAccountId(),
+                         GetRemoteAddress(), oldName, renameInfo->Guid.GetCounter(), renameInfo->Name);
+                SendCharRename(RESPONSE_SUCCESS, renameInfo.get());
+            });
 }
 
 void WorldSession::HandleSetPlayerDeclinedNames(WorldPacket& recvData)
@@ -1838,7 +1889,7 @@ void WorldSession::HandleRemoveGlyph(WorldPacket& recvData)
 
 void WorldSession::HandleCharCustomize(WorldPacket& recvData)
 {
-    if (PlayerLoading() || GetPlayer())
+    if (PlayerLoading() || GetPlayer() || !_charChangeLock.expired())
     {
         recvData.rfinish();
         SendCharCustomize(CHAR_CREATE_ERROR, nullptr);
@@ -1876,6 +1927,22 @@ void WorldSession::HandleCharCustomize(WorldPacket& recvData)
              >> customizeInfo->FacialHair
              >> customizeInfo->Face;
 
+    if (!normalizePlayerName(customizeInfo->Name))
+    {
+        SendCharCustomize(CHAR_NAME_NO_NAME, customizeInfo.get());
+        return;
+    }
+
+    customizeInfo->Operation =
+        CharacterChangeMgr::Instance().Begin(GetAccountId(), customizeInfo->Guid.GetCounter(), customizeInfo->Name);
+    if (!customizeInfo->Operation)
+    {
+        SendCharCustomize(CHAR_CREATE_ERROR, customizeInfo.get());
+        return;
+    }
+
+    _charChangeLock = customizeInfo->Operation;
+
     CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHAR_CUSTOMIZE_INFO);
     stmt->SetData(0, customizeInfo->Guid.GetCounter());
 
@@ -1885,7 +1952,7 @@ void WorldSession::HandleCharCustomize(WorldPacket& recvData)
 
 void WorldSession::HandleCharCustomizeCallback(std::shared_ptr<CharacterCustomizeInfo> customizeInfo, PreparedQueryResult result)
 {
-    if (!result)
+    if (!result || !customizeInfo->Operation)
     {
         SendCharCustomize(CHAR_CREATE_ERROR, customizeInfo.get());
         return;
@@ -1954,7 +2021,7 @@ void WorldSession::HandleCharCustomizeCallback(std::shared_ptr<CharacterCustomiz
 
     ObjectGuid::LowType lowGuid = customizeInfo->Guid.GetCounter();
 
-    if (!CharacterAdmissionMgr::Instance().CanChange(lowGuid))
+    if (!CharacterAdmissionMgr::Instance().CanChange(lowGuid, customizeInfo->Operation->GetOwner()))
     {
         SendCharCustomize(CHAR_CREATE_ERROR, customizeInfo.get());
         return;
@@ -1982,14 +2049,27 @@ void WorldSession::HandleCharCustomizeCallback(std::shared_ptr<CharacterCustomiz
         }
     }
 
-    CharacterDatabase.CommitTransaction(trans);
+    auto snapshot = ChangeSnapshot(customizeInfo->Guid, GetAccountId(), customizeInfo->Name);
+    snapshot.PreviousName = oldName;
+    snapshot.Gender = customizeInfo->Gender;
+    snapshot.Witness = CharacterChangeWitness::LoginFlagRemoved;
+    snapshot.RemovedLoginFlags = AT_LOGIN_CUSTOMIZE;
+    AddTransactionCallback(
+        CharacterChangeMgr::Instance().Commit(customizeInfo->Operation, trans, std::move(snapshot), false))
+        .AfterComplete(
+            [this, customizeInfo, oldName](bool committed)
+            {
+                if (!committed)
+                {
+                    SendCharCustomize(CHAR_CREATE_ERROR, customizeInfo.get());
+                    return;
+                }
 
-    sCharacterCache->UpdateCharacterData(customizeInfo->Guid, customizeInfo->Name, customizeInfo->Gender);
-
-    SendCharCustomize(RESPONSE_SUCCESS, customizeInfo.get());
-
-    LOG_INFO("entities.player.character", "Account: {} (IP: {}), Character[{}] ({}) Customized to: {}",
-        GetAccountId(), GetRemoteAddress(), oldName, customizeInfo->Guid.ToString(), customizeInfo->Name);
+                SendCharCustomize(RESPONSE_SUCCESS, customizeInfo.get());
+                LOG_INFO("entities.player.character", "Account: {} (IP: {}), Character[{}] ({}) Customized to: {}",
+                         GetAccountId(), GetRemoteAddress(), oldName, customizeInfo->Guid.ToString(),
+                         customizeInfo->Name);
+            });
 }
 
 void WorldSession::HandleEquipmentSetSave(WorldPacket& recvData)
@@ -2226,10 +2306,23 @@ void WorldSession::HandleCharFactionOrRaceChange(WorldPacket& recvData)
 
     factionChangeInfo->FactionChange = (recvData.GetOpcode() == CMSG_CHAR_FACTION_CHANGE);
 
-    // Held until the change is written: a creation started after it reads the account's characters only once the
-    // change is saved
-    std::shared_ptr<CharacterChangeLock> changeLock = std::make_shared<CharacterChangeLock>();
-    _charChangeLock = changeLock;
+    if (!normalizePlayerName(factionChangeInfo->Name))
+    {
+        SendCharFactionChange(CHAR_NAME_NO_NAME, factionChangeInfo.get());
+        return;
+    }
+
+    factionChangeInfo->Operation = CharacterChangeMgr::Instance().Begin(
+        GetAccountId(), factionChangeInfo->Guid.GetCounter(), factionChangeInfo->Name);
+    if (!factionChangeInfo->Operation)
+    {
+        SendCharFactionChange(CHAR_CREATE_ERROR, factionChangeInfo.get());
+        return;
+    }
+
+    _charChangeLock = factionChangeInfo->Operation;
+
+    auto changeLock = factionChangeInfo->Operation;
 
     ObjectGuid::LowType lowGuid = factionChangeInfo->Guid.GetCounter();
     auto queryChangeInfo = [lowGuid]()
@@ -2262,7 +2355,7 @@ void WorldSession::HandleCharFactionOrRaceChange(WorldPacket& recvData)
             QueryCallback& queryCallback, PreparedQueryResult result)
         {
             // The changed character is on the account, so no row means the query failed
-            if (!result)
+            if (!result || !factionChangeInfo->Operation)
             {
                 SendCharFactionChange(CHAR_CREATE_ERROR, factionChangeInfo.get());
                 return;
@@ -2290,15 +2383,15 @@ void WorldSession::HandleCharFactionOrRaceChange(WorldPacket& recvData)
 
 void WorldSession::HandleCharFactionOrRaceChangeCallback(std::shared_ptr<CharacterFactionChangeInfo> factionChangeInfo, PreparedQueryResult result)
 {
-    if (!result)
+    if (!result || !factionChangeInfo->Operation)
     {
         SendCharFactionChange(CHAR_CREATE_ERROR, factionChangeInfo.get());
         return;
     }
 
     ObjectGuid::LowType lowGuid = factionChangeInfo->Guid.GetCounter();
-    if (!CharacterAdmissionMgr::Instance().CanChange(lowGuid) || PlayerLoading() || GetPlayer() ||
-        ObjectAccessor::FindConnectedPlayer(factionChangeInfo->Guid) ||
+    if (!CharacterAdmissionMgr::Instance().CanChange(lowGuid, factionChangeInfo->Operation->GetOwner()) ||
+        PlayerLoading() || GetPlayer() || ObjectAccessor::FindConnectedPlayer(factionChangeInfo->Guid) ||
         sWorldSessionMgr->FindOfflineSessionForCharacterGUID(lowGuid))
     {
         SendCharFactionChange(CHAR_CREATE_ERROR, factionChangeInfo.get());
@@ -2477,8 +2570,6 @@ void WorldSession::HandleCharFactionOrRaceChangeCallback(std::shared_ptr<Charact
 
     // Name Change and update atLogin flags
     {
-        CharacterDatabase.EscapeString(factionChangeInfo->Name);
-
         stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_CHAR_NAME_AT_LOGIN);
         stmt->SetData(0, factionChangeInfo->Name);
         stmt->SetData(1, uint16((atLoginFlags | AT_LOGIN_RESURRECT) & ~usedLoginFlag));
@@ -2500,12 +2591,6 @@ void WorldSession::HandleCharFactionOrRaceChangeCallback(std::shared_ptr<Charact
         stmt->SetData(1, lowGuid);
         trans->Append(stmt);
     }
-
-    LOG_INFO("entities.player.character", "Account: {} (IP: {}), Character [{}] (guid: {}) Changed Race/Faction to: {}",
-        GetAccountId(), GetRemoteAddress(), playerData->Name, lowGuid, factionChangeInfo->Name);
-
-    // xinef: update global data
-    sCharacterCache->UpdateCharacterData(factionChangeInfo->Guid, factionChangeInfo->Name, factionChangeInfo->Gender, factionChangeInfo->Race);
 
     if (oldRace != factionChangeInfo->Race)
     {
@@ -2932,13 +3017,30 @@ void WorldSession::HandleCharFactionOrRaceChangeCallback(std::shared_ptr<Charact
     stmt->SetData(1, lowGuid);
     trans->Append(stmt);
 
-    // Keep the change lock until the change is written, whatever the number of character database workers
-    AddTransactionCallback(CharacterDatabase.AsyncCommitTransaction(trans))
-        .AfterComplete([changeLock = _charChangeLock.lock()](bool /*success*/) { });
+    auto snapshot = ChangeSnapshot(factionChangeInfo->Guid, GetAccountId(), factionChangeInfo->Name);
+    std::string const oldName = snapshot.PreviousName;
+    snapshot.Gender = factionChangeInfo->Gender;
+    snapshot.Race = factionChangeInfo->Race;
+    snapshot.Witness = CharacterChangeWitness::LoginFlagRemoved;
+    snapshot.RemovedLoginFlags = uint16(usedLoginFlag);
+    AddTransactionCallback(
+        CharacterChangeMgr::Instance().Commit(factionChangeInfo->Operation, trans, std::move(snapshot), false))
+        .AfterComplete(
+            [this, factionChangeInfo, oldName, oldRace](bool committed)
+            {
+                if (!committed)
+                {
+                    SendCharFactionChange(CHAR_CREATE_ERROR, factionChangeInfo.get());
+                    return;
+                }
 
-    LOG_DEBUG("entities.player", "{} (IP: {}) changed race from {} to {}", GetPlayerInfo(), GetRemoteAddress(), oldRace, factionChangeInfo->Race);
-
-    SendCharFactionChange(RESPONSE_SUCCESS, factionChangeInfo.get());
+                LOG_INFO("entities.player.character",
+                         "Account: {} (IP: {}), Character [{}] (guid: {}) Changed Race/Faction to: {}", GetAccountId(),
+                         GetRemoteAddress(), oldName, factionChangeInfo->Guid.GetCounter(), factionChangeInfo->Name);
+                LOG_DEBUG("entities.player", "{} (IP: {}) changed race from {} to {}", GetPlayerInfo(),
+                          GetRemoteAddress(), oldRace, factionChangeInfo->Race);
+                SendCharFactionChange(RESPONSE_SUCCESS, factionChangeInfo.get());
+            });
 }
 
 void WorldSession::SendCharCreate(ResponseCodes result)

@@ -291,6 +291,12 @@ void CharacterCache::ReleaseCharacterName(std::string const& name)
     _reservedCharacterNames.erase(name);
 }
 
+bool CharacterCache::IsCharacterNameReserved(std::string const& name) const
+{
+    std::lock_guard<std::mutex> lock(_reservedCharacterNamesLock);
+    return _reservedCharacterNames.contains(name);
+}
+
 ObjectGuid CharacterCache::GetCharacterGuidByName(std::string const& name) const
 {
     auto itr = _characterCacheByNameStore.find(name);

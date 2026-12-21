@@ -145,11 +145,21 @@ AccountOpResult AccountMgr::DeleteAccount(uint32 accountId)
 
     sScriptMgr->OnBeforeAccountDelete(accountId);
 
+    auto countStatement = CharacterDatabase.GetPreparedStatement(CHAR_SEL_SUM_CHARS);
+    countStatement->SetData(0, accountId);
+    PreparedQueryResult countRows = CharacterDatabase.Query(countStatement);
+    if (!countRows)
+        return AOR_DB_INTERNAL_ERROR;
+
+    uint64 const expectedCharacters = countRows->Fetch()[0].Get<uint64>();
+
     // Obtain accounts characters
     CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHARS_BY_ACCOUNT_ID);
     stmt->SetData(0, accountId);
 
     result = CharacterDatabase.Query(stmt);
+    if (expectedCharacters && (!result || result->GetRowCount() != expectedCharacters))
+        return AOR_DB_INTERNAL_ERROR;
 
     if (result)
     {
@@ -165,7 +175,8 @@ AccountOpResult AccountMgr::DeleteAccount(uint32 accountId)
                 s->LogoutPlayer(false);                     // logout player without waiting next session list update
             }
 
-            Player::DeleteFromDB(guid.GetCounter(), accountId, false, true);       // no need to update realm characters
+            if (!Player::DeleteFromDBChecked(guid.GetCounter(), accountId, false, true))
+                return AOR_DB_INTERNAL_ERROR;
         } while (result->NextRow());
     }
 

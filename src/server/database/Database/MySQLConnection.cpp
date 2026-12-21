@@ -507,6 +507,13 @@ int MySQLConnection::ExecuteTransactionAttempt(std::shared_ptr<TransactionBase> 
 {
     result.ConnectionId = GetTransactionConnectionId();
     result.Outcome = TransactionOutcome::NotCommitted;
+    if (!transaction->CheckExecutionGuards())
+    {
+        result.Phase = TransactionPhase::Guard;
+        result.Failure = TransactionFailure::GuardRejected;
+        return -2;
+    }
+
     result.Phase = TransactionPhase::Start;
     result.Failure = TransactionFailure::StartFailed;
     m_lostTransactionError = 0;
@@ -517,6 +524,13 @@ int MySQLConnection::ExecuteTransactionAttempt(std::shared_ptr<TransactionBase> 
 
     for (auto const& data : transaction->m_queries)
     {
+        if (!transaction->CheckExecutionGuards())
+        {
+            result.Phase = TransactionPhase::Guard;
+            result.Failure = TransactionFailure::GuardRejected;
+            return AbortTransaction(transaction->m_queries.size(), lostBeforeCommit, result);
+        }
+
         result.Phase = TransactionPhase::Statement;
         result.Failure = TransactionFailure::StatementFailed;
         switch (data.type)
@@ -558,6 +572,13 @@ int MySQLConnection::ExecuteTransactionAttempt(std::shared_ptr<TransactionBase> 
 
                 break;
         }
+    }
+
+    if (!transaction->CheckExecutionGuards())
+    {
+        result.Phase = TransactionPhase::Guard;
+        result.Failure = TransactionFailure::GuardRejected;
+        return AbortTransaction(transaction->m_queries.size(), lostBeforeCommit, result);
     }
 
     result.Phase = TransactionPhase::Commit;

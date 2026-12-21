@@ -68,6 +68,7 @@ class AC_GAME_API CharacterCache
         // A character creation holds its name from its last name check until the character is in the cache.
         // Returns false when a character or another creation already has the name.
         [[nodiscard]] bool ReserveCharacterName(std::string const& name);
+        [[nodiscard]] bool IsCharacterNameReserved(std::string const& name) const;
         void ReleaseCharacterName(std::string const& name);
 
         [[nodiscard]] ObjectGuid GetCharacterGuidByName(std::string const& name) const;

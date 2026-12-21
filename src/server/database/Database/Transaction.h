@@ -63,6 +63,8 @@ public:
     void AddOrderingKey(uint64 key);
     // Keep an admission or other shared resource until this transaction finishes or is discarded.
     void KeepAlive(std::shared_ptr<void> lifetime);
+    // Must be thread-safe, nonthrowing and free of SQL. Checked before START, every statement and COMMIT.
+    void AddExecutionGuard(std::function<bool()> guard);
     [[nodiscard]] std::vector<uint64> const& GetOrderingKeys() const { return _orderingKeys; }
 
 protected:
@@ -74,8 +76,10 @@ protected:
 
 private:
     bool _cleanedUp{false};
+    bool CheckExecutionGuards() const;
     std::vector<uint64> _orderingKeys;
     std::vector<std::shared_ptr<void>> _lifetimes;
+    std::vector<std::function<bool()>> _executionGuards;
 };
 
 template <typename T>

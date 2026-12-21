@@ -79,6 +79,7 @@ void TransactionBase::CopyTo(TransactionBase& destination) const
 {
     ASSERT(!_cleanedUp);
     destination._lifetimes = _lifetimes;
+    destination._executionGuards = _executionGuards;
     for (uint64 key : _orderingKeys)
         destination.AddOrderingKey(key);
 
@@ -106,6 +107,18 @@ void TransactionBase::AddOrderingKey(uint64 key)
 {
     if (key && std::find(_orderingKeys.begin(), _orderingKeys.end(), key) == _orderingKeys.end())
         _orderingKeys.push_back(key);
+}
+
+void TransactionBase::AddExecutionGuard(std::function<bool()> guard)
+{
+    ASSERT(!_cleanedUp);
+    if (guard)
+        _executionGuards.push_back(std::move(guard));
+}
+
+bool TransactionBase::CheckExecutionGuards() const
+{
+    return std::all_of(_executionGuards.begin(), _executionGuards.end(), [](auto const& guard) { return guard(); });
 }
 
 TransactionTask::~TransactionTask()
@@ -160,6 +173,7 @@ void TransactionBase::Cleanup()
 
     m_queries.clear();
     _cleanedUp = true;
+    _executionGuards.clear();
     _lifetimes.clear();
 }
 

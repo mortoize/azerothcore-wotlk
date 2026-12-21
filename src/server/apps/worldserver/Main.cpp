@@ -19,18 +19,28 @@
 /// @{
 /// \file
 
+#include <openssl/crypto.h>
+#include <openssl/opensslv.h>
+
+#include <boost/asio/signal_set.hpp>
+#include <boost/program_options.hpp>
+#include <csignal>
+#include <filesystem>
+#include <iostream>
+
 #include "ACSoap.h"
 #include "AppenderDB.h"
 #include "AsyncAcceptor.h"
 #include "Banner.h"
 #include "BattlegroundMgr.h"
 #include "BigNumber.h"
+#include "CharacterChangeMgr.h"
 #include "CliRunnable.h"
 #include "Common.h"
 #include "Config.h"
-#include "FeatureAccessMgr.h"
 #include "DatabaseEnv.h"
 #include "DatabaseLoader.h"
+#include "FeatureAccessMgr.h"
 #include "GitRevision.h"
 #include "IoContext.h"
 #include "MapMgr.h"
@@ -56,13 +66,6 @@
 #include "WorldSocket.h"
 #include "WorldSocketMgr.h"
 #include "libsidecar.h"
-#include <boost/asio/signal_set.hpp>
-#include <boost/program_options.hpp>
-#include <csignal>
-#include <filesystem>
-#include <iostream>
-#include <openssl/crypto.h>
-#include <openssl/opensslv.h>
 
 #if AC_PLATFORM == AC_PLATFORM_WINDOWS
 #include "ServiceWin32.h"
@@ -428,6 +431,7 @@ int main(int argc, char** argv)
 
     sScriptMgr->OnShutdown();
     FeatureAccessMgr::Instance().Shutdown();
+    CharacterChangeMgr::Instance().Shutdown();
 
     // set server offline
     if (!sConfigMgr->GetOption<bool>("Network.UseSocketActivation", false))

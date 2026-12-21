@@ -258,8 +258,6 @@ protected:
     bool RescheduleShutdownForWintergrasp();
     void LoadPreviousSessionInfo();
     // callback for UpdateRealmCharacters
-    void _UpdateRealmCharCount(PreparedQueryResult resultCharCount, uint32 accountId,
-                               std::shared_ptr<CharacterAdmissionTicket> admission = {});
 
     void InitDailyQuestResetTime();
     void InitWeeklyQuestResetTime();

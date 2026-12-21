@@ -20,6 +20,11 @@
 */
 
 #include "World.h"
+
+#include <boost/asio/ip/address.hpp>
+#include <cmath>
+#include <ctime>
+
 #include "AccountMgr.h"
 #include "AchievementMgr.h"
 #include "AddonMgr.h"
@@ -32,7 +37,7 @@
 #include "CalendarMgr.h"
 #include "Channel.h"
 #include "ChannelMgr.h"
-#include "CharacterAdmissionMgr.h"
+#include "CharacterChangeMgr.h"
 #include "CharacterDatabaseCleaner.h"
 #include "Chat.h"
 #include "ChatPackets.h"
@@ -103,9 +108,6 @@
 #include "WorldSessionMgr.h"
 #include "WorldState.h"
 #include "WorldStateDefines.h"
-#include <boost/asio/ip/address.hpp>
-#include <cmath>
-#include <ctime>
 
 std::atomic_long World::_stopEvent = false;
 std::atomic<uint8> World::_exitCode = SHUTDOWN_EXIT_CODE;
@@ -1236,6 +1238,7 @@ void World::Update(uint32 diff)
 
     {
         METRIC_TIMER("world_update_time", METRIC_TAG("type", "Update sessions"));
+        CharacterChangeMgr::Instance().Update(diff);
         sWorldSessionMgr->UpdateSessions(diff);
     }
 
@@ -1758,41 +1761,7 @@ void World::ProcessCliCommands()
 
 void World::UpdateRealmCharCount(uint32 accountId)
 {
-    CharacterAdmissionMgr::Ticket admission;
-    if (CharacterAdmissionMgr::Instance().IsActive())
-    {
-        admission = CharacterAdmissionMgr::Instance().BeginAccountChange(accountId);
-        if (!admission)
-            return;
-    }
-    CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHARACTER_COUNT);
-    stmt->SetData(0, accountId);
-    _queryProcessor.AddCallback(CharacterDatabase.AsyncQuery(stmt).WithPreparedCallback(
-        [this, accountId, admission](PreparedQueryResult result)
-        { _UpdateRealmCharCount(std::move(result), accountId, admission); }));
-}
-
-void World::_UpdateRealmCharCount(PreparedQueryResult resultCharCount, uint32 accountId,
-                                  std::shared_ptr<CharacterAdmissionTicket> admission)
-{
-    if (admission && !admission->Valid())
-        return;
-
-    uint8 charCount{0};
-    if (resultCharCount)
-    {
-        Field* fields = resultCharCount->Fetch();
-        charCount = uint8(fields[1].Get<uint64>());
-    }
-    LoginDatabaseTransaction trans = LoginDatabase.BeginTransaction();
-    trans->AddOrderingKey(accountId);
-    trans->KeepAlive(std::move(admission));
-    LoginDatabasePreparedStatement* stmt = LoginDatabase.GetPreparedStatement(LOGIN_REP_REALM_CHARACTERS);
-    stmt->SetData(0, charCount);
-    stmt->SetData(1, accountId);
-    stmt->SetData(2, realm.Id.Realm);
-    trans->Append(stmt);
-    LoginDatabase.CommitTransaction(trans);
+    CharacterChangeMgr::Instance().RequestRecount(accountId);
 }
 
 void World::InitWeeklyQuestResetTime()

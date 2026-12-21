@@ -15,22 +15,25 @@
  */
 
 // Game headers first: IntegrationTestFixture.h has using namespace testing, whose Field and Optional clash with them
-#include "CharacterCache.h"
-#include "DBCStores.h"
-#include "DatabaseEnv.h"
-#include "Opcodes.h"
-#include "QueryResult.h"
-#include "ScriptDefines/AccountScript.h"
-#include "ScriptDefines/ServerScript.h"
-#include "WorldPacket.h"
-#include "WorldSession.h"
-#include "IntegrationTestFixture.h"
 #include <limits>
 #include <memory>
 #include <string>
 #include <utility>
 #include <variant>
 #include <vector>
+
+#include "CharacterCache.h"
+#include "CharacterChangeMgr.h"
+#include "DBCStores.h"
+#include "DatabaseEnv.h"
+#include "DatabaseResultFixture.h"
+#include "IntegrationTestFixture.h"
+#include "Opcodes.h"
+#include "QueryResult.h"
+#include "ScriptDefines/AccountScript.h"
+#include "ScriptDefines/ServerScript.h"
+#include "WorldPacket.h"
+#include "WorldSession.h"
 
 namespace
 {
@@ -48,6 +51,8 @@ struct TestFactionChangeInfo : public CharacterFactionChangeInfo
         Name = std::move(name);
         Race = race;
         FactionChange = factionChange;
+        Operation = CharacterChangeMgr::Instance().Begin(sCharacterCache->GetCharacterAccountIdByGuid(guid),
+                                                         guid.GetCounter(), Name);
     }
 };
 
@@ -174,6 +179,7 @@ protected:
         CharCreatePacketCapture::Session = nullptr;
         CharCreatePacketCapture::Sent.clear();
 
+        _sessions.clear();
         DrainQueuedOperations(CharacterDatabase);
         DrainQueuedOperations(LoginDatabase);
 
@@ -185,11 +191,12 @@ protected:
         IntegrationTestFixture::TearDown();
     }
 
-    // Character-select session (no player); leaked like the fixture's sessions.
+    // Character-select sessions own validation callbacks and must release them on disconnect.
     WorldSession* MakeCharSelectSession(uint32 accountId, uint8 expansion = EXPANSION_WRATH_OF_THE_LICH_KING)
     {
         WorldSession* session = new WorldSession(accountId, "CharCreateAcct", 0, nullptr, SEC_PLAYER,
             expansion, 0, LOCALE_enUS, 0, false, false, 0);
+        _sessions.emplace_back(session);
         session->InitRBACDataForTest();
         CharCreatePacketCapture::Session = session;
         return session;
@@ -245,6 +252,9 @@ private:
     std::vector<std::pair<ObjectGuid, std::string>> _cachedEntries;
     std::vector<uint32> _addedRaces;
     std::vector<uint32> _addedClasses;
+
+protected:
+    std::vector<std::unique_ptr<WorldSession>> _sessions;
 };
 }
 
@@ -279,7 +289,8 @@ TEST_F(CharCreateRulesTest, CreateAcceptedAgainOnceTheFirstHasAnswered)
     session->HandleCharCreateOpcode(first);
 
     // The name is taken: the first creation ends with its answer
-    EXPECT_EQ(AnswerQueuedQuery(CharacterDatabase, MakeEmptySentinelResult()), uint32(CHAR_SEL_CHECK_NAME));
+    EXPECT_EQ(AnswerQueuedQuery(CharacterDatabase, DatabaseResultFixture::Count(1)),
+              uint32(CHAR_SEL_CHANGE_NAME_COUNT));
     session->GetQueryProcessor().ProcessReadyCallbacks();
     ASSERT_EQ(CharCreatePacketCapture::Sent.size(), 1u);
     EXPECT_EQ(LastResponse(SMSG_CHAR_CREATE), uint8(CHAR_CREATE_NAME_IN_USE));
@@ -384,13 +395,9 @@ TEST_F(CharCreateRulesTest, CreateRefusesNameHeldByAnotherCreation)
     WorldPacket packet = MakeCreatePacket("Takenhero");
     session->HandleCharCreateOpcode(packet);
 
-    // Neither in the database nor at the limits yet
-    EXPECT_EQ(AnswerQueuedQuery(CharacterDatabase, nullptr), uint32(CHAR_SEL_CHECK_NAME));
-    session->GetQueryProcessor().ProcessReadyCallbacks();
-    EXPECT_EQ(AnswerQueuedQuery(LoginDatabase, nullptr), uint32(LOGIN_SEL_SUM_REALM_CHARACTERS));
-    session->GetQueryProcessor().ProcessReadyCallbacks();
-    EXPECT_EQ(AnswerQueuedQuery(CharacterDatabase, nullptr), uint32(CHAR_SEL_SUM_CHARS));
-    session->GetQueryProcessor().ProcessReadyCallbacks();
+    // The global reservation now refuses this before any SQL is scheduled.
+    EXPECT_EQ(DrainQueuedOperations(CharacterDatabase), 0u);
+    EXPECT_EQ(DrainQueuedOperations(LoginDatabase), 0u);
 
     ASSERT_EQ(CharCreatePacketCapture::Sent.size(), 1u);
     EXPECT_EQ(LastResponse(SMSG_CHAR_CREATE), uint8(CHAR_CREATE_NAME_IN_USE));
@@ -470,4 +477,48 @@ TEST_F(CharCreateRulesTest, FactionChangeRefusedWhenTeamQueryFails)
     ASSERT_EQ(CharCreatePacketCapture::Sent.size(), 1u);
     EXPECT_EQ(LastResponse(SMSG_CHAR_FACTION_CHANGE), uint8(CHAR_CREATE_ERROR));
     EXPECT_EQ(DrainQueuedOperations(CharacterDatabase), 0u);
+}
+
+// cppcheck-suppress syntaxError
+TEST_F(CharCreateRulesTest, FailedNameCountDoesNotAdvanceToAccountCapacity)
+{
+    WorldSession* session = MakeCharSelectSession(312);
+    WorldPacket packet = MakeCreatePacket("Countfailure");
+    session->HandleCharCreateOpcode(packet);
+    EXPECT_EQ(AnswerQueuedQuery(CharacterDatabase, nullptr), uint32(CHAR_SEL_CHANGE_NAME_COUNT));
+    session->GetQueryProcessor().ProcessReadyCallbacks();
+    EXPECT_EQ(LastResponse(SMSG_CHAR_CREATE), uint8(CHAR_CREATE_ERROR));
+    EXPECT_EQ(DrainQueuedOperations(LoginDatabase), 0u);
+}
+
+// cppcheck-suppress syntaxError
+TEST_F(CharCreateRulesTest, OtherRealmsAndActualLocalCountEnforceTheAccountLimit)
+{
+    ON_CALL(*GetWorldMock(), getIntConfig(CONFIG_CHARACTERS_PER_ACCOUNT)).WillByDefault(Return(5u));
+    ON_CALL(*GetWorldMock(), getIntConfig(CONFIG_CHARACTERS_PER_REALM)).WillByDefault(Return(10u));
+    WorldSession* session = MakeCharSelectSession(313);
+    WorldPacket packet = MakeCreatePacket("Capacityhero");
+    session->HandleCharCreateOpcode(packet);
+    EXPECT_EQ(AnswerQueuedQuery(CharacterDatabase, DatabaseResultFixture::Count(0)),
+              uint32(CHAR_SEL_CHANGE_NAME_COUNT));
+    session->GetQueryProcessor().ProcessReadyCallbacks();
+    EXPECT_EQ(AnswerQueuedQuery(LoginDatabase, DatabaseResultFixture::Count(2)),
+              uint32(LOGIN_SEL_CHANGE_OTHER_REALM_COUNT));
+    session->GetQueryProcessor().ProcessReadyCallbacks();
+    EXPECT_EQ(AnswerQueuedQuery(CharacterDatabase, DatabaseResultFixture::Count(3)), uint32(CHAR_SEL_SUM_CHARS));
+    session->GetQueryProcessor().ProcessReadyCallbacks();
+    EXPECT_EQ(LastResponse(SMSG_CHAR_CREATE), uint8(CHAR_CREATE_ACCOUNT_LIMIT));
+    EXPECT_EQ(DrainQueuedOperations(CharacterDatabase), 0u);
+}
+
+// cppcheck-suppress syntaxError
+TEST_F(CharCreateRulesTest, DisconnectReleasesPreenqueueNameAndAccountWithoutAnotherRequest)
+{
+    WorldSession* session = MakeCharSelectSession(314);
+    WorldPacket packet = MakeCreatePacket("Disconhero");
+    session->HandleCharCreateOpcode(packet);
+    EXPECT_TRUE(CharacterChangeMgr::Instance().IsAccountBusy(314));
+    _sessions.clear();
+    EXPECT_FALSE(CharacterChangeMgr::Instance().IsAccountBusy(314));
+    EXPECT_FALSE(sCharacterCache->IsCharacterNameReserved("Disconhero"));
 }

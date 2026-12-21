@@ -1622,6 +1622,9 @@ public:
     static void SavePositionInDB(WorldLocation const& loc, uint16 zoneId, ObjectGuid guid, CharacterDatabaseTransaction trans);
 
     static void DeleteFromDB(ObjectGuid::LowType lowGuid, uint32 accountId, bool updateRealmChars, bool deleteFinally);
+    // With completion, returns enqueue acceptance; otherwise returns the acknowledged commit result.
+    static bool DeleteFromDBChecked(ObjectGuid::LowType lowGuid, uint32 accountId, bool updateRealmChars,
+                                    bool deleteFinally, Optional<TransactionCallback>* completion = nullptr);
     static void DeleteOldCharacters();
     static void DeleteOldCharacters(uint32 keepDays);
 

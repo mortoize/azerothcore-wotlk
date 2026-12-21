@@ -16,6 +16,11 @@
  */
 
 #include "Player.h"
+
+#include <cmath>
+#include <queue>
+#include <vector>
+
 #include "AccountMgr.h"
 #include "AchievementMgr.h"
 #include "AreaDefines.h"
@@ -34,6 +39,7 @@
 #include "ChannelMgr.h"
 #include "CharacterAdmissionMgr.h"
 #include "CharacterCache.h"
+#include "CharacterChangeMgr.h"
 #include "CharacterDatabaseCleaner.h"
 #include "CharmInfo.h"
 #include "Chat.h"
@@ -101,9 +107,6 @@
 #include "WorldState.h"
 #include "WorldStateDefines.h"
 #include "WorldStatePackets.h"
-#include <cmath>
-#include <queue>
-#include <vector>
 
 /// @todo: this import is not necessary for compilation and marked as unused by the IDE
 //  however, for some reasons removing it would cause a damn linking issue
@@ -4021,16 +4024,51 @@ bool Player::HasActiveSpell(uint32 spell) const
  */
 void Player::DeleteFromDB(ObjectGuid::LowType lowGuid, uint32 accountId, bool updateRealmChars, bool deleteFinally)
 {
-    if (!CharacterAdmissionMgr::Instance().CanChange(lowGuid) ||
-        !CharacterAdmissionMgr::Instance().CanChangeAccount(accountId))
-    {
-        LOG_WARN("entities.player", "Character {} deletion waits for active admission", lowGuid);
-        return;
-    }
+    if (!DeleteFromDBChecked(lowGuid, accountId, updateRealmChars, deleteFinally))
+        LOG_WARN("entities.player", "Character {} deletion was not acknowledged; no success is published", lowGuid);
+}
 
-    // for not existed account avoid update realm
-    if (!accountId)
-        updateRealmChars = false;
+bool Player::DeleteFromDBChecked(ObjectGuid::LowType lowGuid, uint32 accountId, bool updateRealmChars,
+                                 bool deleteFinally, Optional<TransactionCallback>* completion)
+{
+    if (completion)
+        completion->reset();
+
+    auto identity = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHANGE_IDENTITY);
+    identity->SetData(0, lowGuid);
+    PreparedQueryResult row = CharacterDatabase.Query(identity);
+    if (!row)
+        return false;
+
+    Field const* fields = row->Fetch();
+    uint32 const currentAccount = fields[0].Get<uint32>();
+    std::string const currentName = fields[1].Get<std::string>();
+    if (currentAccount && currentAccount != accountId)
+        return false;
+
+    ObjectGuid const identityGuid = ObjectGuid::Create<HighGuid::Player>(lowGuid);
+    if (ObjectAccessor::FindConnectedPlayer(identityGuid) ||
+        sWorldSessionMgr->FindOfflineSessionForCharacterGUID(lowGuid))
+        return false;
+
+    auto operation = CharacterChangeMgr::Instance().Begin(currentAccount, lowGuid, currentName);
+    if (!operation)
+        return false;
+
+    // Archived characters have account=0; their historical owner must not acquire a recount fence.
+    updateRealmChars = updateRealmChars && currentAccount;
+    CharacterChangeSnapshot snapshot;
+    snapshot.Guid = lowGuid;
+    snapshot.AccountId = currentAccount;
+    snapshot.PreviousName = currentName;
+    snapshot.CacheAction = CharacterChangeCacheAction::Erase;
+    CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+    trans->AddOrderingKey(identityGuid.GetRawValue());
+    auto guard = CharacterDatabase.GetPreparedStatement(CHAR_GUARD_CHANGE_IDENTITY);
+    guard->SetData(0, lowGuid);
+    guard->SetData(1, currentAccount);
+    guard->SetData(2, currentName);
+    trans->AppendGuard(guard);
 
     ObjectGuid playerGuid = ObjectGuid::Create<HighGuid::Player>(lowGuid);
 
@@ -4069,8 +4107,6 @@ void Player::DeleteFromDB(ObjectGuid::LowType lowGuid, uint32 accountId, bool up
         // Completely remove from the database
         case CHAR_DELETE_REMOVE:
             {
-                CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
-
                 stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHAR_COD_ITEM_MAIL);
                 stmt->SetData(0, lowGuid);
                 PreparedQueryResult resultMail = CharacterDatabase.Query(stmt);
@@ -4360,7 +4396,6 @@ void Player::DeleteFromDB(ObjectGuid::LowType lowGuid, uint32 accountId, bool up
 
                 sScriptMgr->OnPlayerDeleteFromDB(trans, lowGuid);
 
-                CharacterDatabase.CommitTransaction(trans);
                 break;
             }
         // The character gets unlinked from the account, the name gets freed up and appears as deleted ingame
@@ -4370,24 +4405,25 @@ void Player::DeleteFromDB(ObjectGuid::LowType lowGuid, uint32 accountId, bool up
 
                 stmt->SetData(0, lowGuid);
 
-                CharacterDatabase.Execute(stmt);
+                trans->Append(stmt);
+                snapshot.Witness = CharacterChangeWitness::Unlinked;
                 break;
             }
         default:
             LOG_ERROR("entities.player", "Player::DeleteFromDB: Unsupported delete method: {}.", charDelete_method);
-            return;
+            return false;
     }
 
-    if (CharacterCacheEntry const* cache = sCharacterCache->GetCharacterCacheByGuid(playerGuid))
+    if (completion)
     {
-        std::string name = cache->Name;
-        sCharacterCache->DeleteCharacterCacheEntry(playerGuid, name);
+        completion->emplace(
+            CharacterChangeMgr::Instance().Commit(operation, trans, std::move(snapshot), updateRealmChars));
+        return true;
     }
 
-    if (updateRealmChars)
-    {
-        sWorld->UpdateRealmCharCount(accountId);
-    }
+    return CharacterChangeMgr::Instance()
+        .CommitDirect(operation, trans, std::move(snapshot), updateRealmChars)
+        .IsCommitted();
 }
 
 /**

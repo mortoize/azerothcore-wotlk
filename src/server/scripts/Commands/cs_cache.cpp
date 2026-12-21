@@ -16,6 +16,7 @@
  */
 
 #include "CharacterCache.h"
+#include "CharacterChangeMgr.h"
 #include "Chat.h"
 #include "CommandScript.h"
 #include "Group.h"
@@ -85,6 +86,15 @@ public:
             return false;
         }
 
+        auto& changes = CharacterChangeMgr::Instance();
+        uint32 const account = sCharacterCache->GetCharacterAccountIdByGuid(player->GetGUID());
+        if (changes.IsGuidBusy(player->GetGUID().GetCounter()) || changes.IsAccountBusy(account) ||
+            changes.IsNameBusy(player->GetName()))
+        {
+            handler->SendErrorMessage("Character identity is changing; retry after it completes.");
+            return false;
+        }
+
         sCharacterCache->DeleteCharacterCacheEntry(player->GetGUID(), player->GetName());
         handler->PSendSysMessage(LANG_COMMAND_CACHE_DELETE, player->GetName(), player->GetGUID().ToString());
         return true;
@@ -98,6 +108,15 @@ public:
         if (!player)
         {
             handler->SendErrorMessage(LANG_PLAYER_NOT_FOUND);
+            return false;
+        }
+
+        auto& changes = CharacterChangeMgr::Instance();
+        uint32 const account = sCharacterCache->GetCharacterAccountIdByGuid(player->GetGUID());
+        if (changes.IsGuidBusy(player->GetGUID().GetCounter()) || changes.IsAccountBusy(account) ||
+            changes.IsNameBusy(player->GetName()))
+        {
+            handler->SendErrorMessage("Character identity is changing; retry after it completes.");
             return false;
         }
 

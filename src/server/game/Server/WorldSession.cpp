@@ -180,6 +180,9 @@ WorldSession::WorldSession(uint32 id, std::string&& name, uint32 accountFlags, s
 /// WorldSession destructor
 WorldSession::~WorldSession()
 {
+    // Destroy session-owned creation players while their session is still intact.
+    _transactionCallbacks.Clear();
+    _queryProcessor.Clear();
     FinalizeTrackedLogout();
     if (_mailLoginTicket)
         _mailLoginTicket->Cancel();
@@ -934,9 +937,9 @@ void WorldSession::SendPlayTimeWarning(PlayTimeFlag flag, int32 playTimeRemainin
 }
 
 /// %Log the player out
-bool WorldSession::PrepareTrackedLogout(CharacterDatabaseTransaction transaction)
+bool WorldSession::PrepareTrackedLogout(CharacterDatabaseTransaction transaction, bool allowClient)
 {
-    if (!_player || !transaction || _sessionOrigin != SessionOrigin::Headless || m_playerLogout)
+    if (!_player || !transaction || (_sessionOrigin != SessionOrigin::Headless && !allowClient) || m_playerLogout)
         return false;
 
     _trackedLogoutTransaction = std::move(transaction);

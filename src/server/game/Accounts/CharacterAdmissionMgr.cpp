@@ -17,6 +17,8 @@
 
 #include "CharacterAdmissionMgr.h"
 
+#include "CharacterChangeMgr.h"
+
 CharacterAdmissionMgr& CharacterAdmissionMgr::Instance()
 {
     static CharacterAdmissionMgr instance;
@@ -132,20 +134,23 @@ CharacterAdmissionMgr::Ticket CharacterAdmissionMgr::AcquireAccount(uint32 accou
 
 bool CharacterAdmissionMgr::CanLoad(uint32 guid, uint32 account) const
 {
-    return !IsActive() ||
-           (_state->Allowed(CharacterKey(guid)) && (!account || !_state->Protected(AccountKey(account))));
+    return !CharacterChangeMgr::Instance().IsLoadBlocked(guid) &&
+           (!IsActive() ||
+            (_state->Allowed(CharacterKey(guid)) && (!account || !_state->Protected(AccountKey(account)))));
 }
 
 bool CharacterAdmissionMgr::CanChange(uint32 guid, std::string const& owner) const
 {
-    return !IsActive() || (_state->Allowed(CharacterKey(guid), owner) && !_state->HasReaders(CharacterKey(guid)) &&
-                           !_state->Referenced(CharacterKey(guid)));
+    return !CharacterChangeMgr::Instance().IsGuidBusy(guid, owner) &&
+           (!IsActive() || (_state->Allowed(CharacterKey(guid), owner) && !_state->HasReaders(CharacterKey(guid)) &&
+                            !_state->Referenced(CharacterKey(guid))));
 }
 
 bool CharacterAdmissionMgr::CanChangeAccount(uint32 account, std::string const& owner) const
 {
-    return !IsActive() ||
-           (_state->Allowed(AccountKey(account), owner) && _state->Allowed(AccountCapacityKey(account), owner));
+    return !CharacterChangeMgr::Instance().IsAccountBusy(account, owner) &&
+           (!IsActive() ||
+            (_state->Allowed(AccountKey(account), owner) && _state->Allowed(AccountCapacityKey(account), owner)));
 }
 
 bool CharacterAdmissionMgr::ProtectCharacter(uint32 guid, std::string const& owner)

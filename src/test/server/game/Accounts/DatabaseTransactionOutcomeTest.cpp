@@ -47,6 +47,7 @@ namespace
         std::vector<std::string> Commands;
         bool GuardQuerySucceeds = true;
         uint32 Reconnects = 0;
+        std::function<void(std::string_view)> AfterExecute;
 
         bool Execute(std::string_view sql) override
         {
@@ -60,6 +61,9 @@ namespace
                 m_inTransaction = false;
                 ++Reconnects;
             }
+
+            if (AfterExecute)
+                AfterExecute(sql);
 
             return _lastStatementError == 0;
         }
@@ -416,4 +420,50 @@ TEST(DatabaseTransactionOutcomeTest, LegacyHandlerReplacesDetailedHandler)
     EXPECT_TRUE(callback.InvokeIfReady());
     EXPECT_EQ(legacyCalls, 1u);
     EXPECT_EQ(detailedCalls, 0u);
+}
+
+TEST(DatabaseTransactionOutcomeTest, InvalidAdmissionBeforeStartDoesNotWrite)
+{
+    FaultConnection connection;
+    auto transaction = WriteTransaction();
+    transaction->AddExecutionGuard([] { return false; });
+    TransactionExecutionResult result;
+    EXPECT_NE(connection.ExecuteTransaction(transaction, &result), 0);
+    EXPECT_EQ(result.Outcome, TransactionOutcome::NotCommitted);
+    EXPECT_EQ(result.Failure, TransactionFailure::GuardRejected);
+    EXPECT_EQ(result.Phase, TransactionPhase::Guard);
+    EXPECT_TRUE(connection.Commands.empty());
+}
+
+TEST(DatabaseTransactionOutcomeTest, AdmissionInvalidatedDuringDmlRollsBackBeforeCommit)
+{
+    FaultConnection connection;
+    bool valid = true;
+    connection.AfterExecute = [&](std::string_view sql)
+    {
+        if (sql == "UPDATE fixture SET value=1")
+            valid = false;
+    };
+    auto transaction = WriteTransaction();
+    transaction->AddExecutionGuard([&] { return valid; });
+    TransactionExecutionResult result;
+    EXPECT_NE(connection.ExecuteTransaction(transaction, &result), 0);
+    EXPECT_EQ(result.Outcome, TransactionOutcome::NotCommitted);
+    EXPECT_EQ(result.Failure, TransactionFailure::GuardRejected);
+    EXPECT_EQ(connection.Commands,
+              (std::vector<std::string>{"START TRANSACTION", "UPDATE fixture SET value=1", "ROLLBACK"}));
+}
+
+TEST(DatabaseTransactionOutcomeTest, ClonedTransactionPreservesTheAdmissionGuard)
+{
+    FaultConnection connection;
+    auto transaction = std::make_shared<Transaction<CharacterDatabaseConnection>>();
+    transaction->Append("UPDATE fixture SET value=1");
+    transaction->AddExecutionGuard([] { return false; });
+    auto clone = transaction->Clone();
+    transaction.reset();
+    TransactionExecutionResult result;
+    EXPECT_NE(connection.ExecuteTransaction(clone, &result), 0);
+    EXPECT_EQ(result.Failure, TransactionFailure::GuardRejected);
+    EXPECT_TRUE(connection.Commands.empty());
 }

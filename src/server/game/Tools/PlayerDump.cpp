@@ -16,8 +16,14 @@
  */
 
 #include "PlayerDump.h"
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
 #include "AccountMgr.h"
 #include "CharacterCache.h"
+#include "CharacterChangeMgr.h"
 #include "Common.h"
 #include "DatabaseEnv.h"
 #include "Log.h"
@@ -25,11 +31,8 @@
 #include "Player.h"
 #include "StringConvert.h"
 #include "World.h"
-#include <filesystem>
-#include <fstream>
-#include <sstream>
 
- // static data
+// static data
 enum GuidType : uint8
 {
     // 32 bit long guids
@@ -785,8 +788,17 @@ inline void FixNULLfields(std::string& line)
 
 DumpReturn PlayerDumpReader::LoadDump(std::istream& input, uint32 account, std::string name, ObjectGuid::LowType guid)
 {
-    uint32 charcount = AccountMgr::GetCharactersCount(account);
-    if (charcount >= sWorld->getIntConfig(CONFIG_CHARACTERS_PER_REALM))
+    if (!account || !CharacterAdmissionMgr::Instance().CanChangeAccount(account) ||
+        CharacterChangeMgr::Instance().IsDegraded())
+        return DUMP_BUSY;
+
+    auto countStatement = CharacterDatabase.GetPreparedStatement(CHAR_SEL_SUM_CHARS);
+    countStatement->SetData(0, account);
+    PreparedQueryResult countRows = CharacterDatabase.Query(countStatement);
+    if (!countRows)
+        return DUMP_DATABASE_ERROR;
+
+    if (countRows->Fetch()[0].Get<uint64>() >= sWorld->getIntConfig(CONFIG_CHARACTERS_PER_REALM))
         return DUMP_TOO_MANY_CHARS;
 
     std::string newguid, chraccount;
@@ -843,6 +855,8 @@ DumpReturn PlayerDumpReader::LoadDump(std::istream& input, uint32 account, std::
     uint8 race = RACE_NONE;
     uint8 playerClass = CLASS_NONE;
     uint8 level = 1;
+
+    bool characterFound = false;
 
     // for logs
     std::size_t lineNumber = 0;
@@ -938,6 +952,10 @@ DumpReturn PlayerDumpReader::LoadDump(std::istream& input, uint32 account, std::
         {
         case DTT_CHARACTER:
         {
+            if (characterFound)
+                return DUMP_FILE_BROKEN;
+
+            characterFound = true;
             race = *Acore::StringTo<uint32>(GetColumn(ts, line, "race"));
             playerClass = *Acore::StringTo<uint32>(GetColumn(ts, line, "class"));
             gender = *Acore::StringTo<uint32>(GetColumn(ts, line, "gender"));
@@ -949,6 +967,9 @@ DumpReturn PlayerDumpReader::LoadDump(std::istream& input, uint32 account, std::
                 std::size_t maxCharsFromOriginalName = MAX_PLAYER_NAME - guidPart.length();
 
                 name = GetColumn(ts, line, "name").substr(0, maxCharsFromOriginalName) + guidPart;
+
+                if (!normalizePlayerName(name))
+                    return DUMP_FILE_BROKEN;
 
                 // characters.at_login set to "rename on login"
                 if (!ChangeColumn(ts, line, "name", name))
@@ -969,7 +990,7 @@ DumpReturn PlayerDumpReader::LoadDump(std::istream& input, uint32 account, std::
         trans->Append(line.c_str());
     }
 
-    if (input.fail() && !input.eof())
+    if (!characterFound || (input.fail() && !input.eof()))
         return DUMP_FILE_BROKEN;
 
     // Imported items and the character take guids from the generators' next values without going through their overflow check
@@ -985,11 +1006,41 @@ DumpReturn PlayerDumpReader::LoadDump(std::istream& input, uint32 account, std::
         return DUMP_GUID_OVERFLOW;
     }
 
-    CharacterDatabase.CommitTransaction(trans);
+    auto guidStatement = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHANGE_GUID_COUNT);
+    guidStatement->SetData(0, guid);
+    PreparedQueryResult guidRows = CharacterDatabase.Query(guidStatement);
+    if (!guidRows)
+        return DUMP_DATABASE_ERROR;
 
-    // in case of name conflict player has to rename at login anyway
-    sCharacterCache->AddCharacterCacheEntry(ObjectGuid(HighGuid::Player, guid), account, name, gender, race, playerClass, level);
+    if (guidRows->Fetch()[0].Get<uint64>())
+        return DUMP_BUSY;
 
+    auto nameStatement = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHANGE_NAME_COUNT);
+    nameStatement->SetData(0, name);
+    nameStatement->SetData(1, uint32(0));
+    PreparedQueryResult nameRows = CharacterDatabase.Query(nameStatement);
+    if (!nameRows)
+        return DUMP_DATABASE_ERROR;
+
+    if (nameRows->Fetch()[0].Get<uint64>())
+        return DUMP_BUSY;
+
+    auto operation = CharacterChangeMgr::Instance().Begin(account, guid, name);
+    if (!operation)
+        return DUMP_BUSY;
+
+    CharacterChangeSnapshot snapshot;
+    snapshot.Guid = guid;
+    snapshot.AccountId = account;
+    snapshot.Name = name;
+    snapshot.Gender = gender;
+    snapshot.Race = race;
+    snapshot.Class = playerClass;
+    snapshot.Level = level;
+    snapshot.Witness = CharacterChangeWitness::FreshGuid;
+    trans->AddOrderingKey(ObjectGuid::Create<HighGuid::Player>(guid).GetRawValue());
+
+    // Consume every assigned ID before SQL can become uncertain; failed imports leave harmless gaps.
     sObjectMgr->GetGenerator<HighGuid::Item>().Set(sObjectMgr->GetGenerator<HighGuid::Item>().GetNextAfterMaxUsed() + items.size());
     sObjectMgr->_mailId += mails.size();
     sObjectMgr->_hiPetNumber += petIds.size();
@@ -998,9 +1049,9 @@ DumpReturn PlayerDumpReader::LoadDump(std::istream& input, uint32 account, std::
     if (incHighest)
         sObjectMgr->GetGenerator<HighGuid::Player>().Generate();
 
-    sWorld->UpdateRealmCharCount(account);
-
-    return DUMP_SUCCESS;
+    return CharacterChangeMgr::Instance().CommitDirect(operation, trans, std::move(snapshot), true).IsCommitted()
+               ? DUMP_SUCCESS
+               : DUMP_DATABASE_ERROR;
 }
 
 DumpReturn PlayerDumpReader::LoadDumpFromString(std::string const& dump, uint32 account, std::string name, ObjectGuid::LowType guid)

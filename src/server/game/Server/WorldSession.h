@@ -309,6 +309,7 @@ enum CharterTypes
 
 class MailLoginTicket;
 class CharacterAdmissionTicket;
+class CharacterChangeOperation;
 
 class LoginQueryHolder : public CharacterDatabaseQueryHolder
 {
@@ -416,6 +417,7 @@ protected:
 
     /// Server side data
     uint32 CharCount = 0;
+    uint64 OtherRealmCharCount = 0;
     std::shared_ptr<CharacterAdmissionTicket> Admission;
 };
 
@@ -426,6 +428,7 @@ struct CharacterRenameInfo
 protected:
     ObjectGuid Guid;
     std::string Name;
+    std::shared_ptr<CharacterChangeOperation> Operation;
 };
 
 struct CharacterCustomizeInfo : public CharacterRenameInfo
@@ -591,8 +594,8 @@ public:
     }
 
     void LogoutPlayer(bool save, bool redirecting = false);
-    // Opt-in headless lifecycle: caller owns the session and commits the returned batch before finalizing.
-    bool PrepareTrackedLogout(CharacterDatabaseTransaction transaction);
+    // Caller owns the session and the batch. Client opt-in captures logout save before an atomic identity change.
+    bool PrepareTrackedLogout(CharacterDatabaseTransaction transaction, bool allowClient = false);
     void FinalizeTrackedLogout();
     bool IsTrackedLogoutPrepared() const { return _trackedLogoutPrepared; }
     CharacterDatabaseTransaction GetLogoutTransaction() const { return _trackedLogoutTransaction; }

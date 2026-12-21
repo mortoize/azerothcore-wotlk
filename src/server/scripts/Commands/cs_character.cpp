@@ -18,6 +18,7 @@
 #include "AccountMgr.h"
 #include "AchievementMgr.h"
 #include "CharacterAdmissionMgr.h"
+#include "CharacterChangeMgr.h"
 #include "Chat.h"
 #include "CommandScript.h"
 #include "DBCStores.h"
@@ -31,6 +32,7 @@
 #include "Timer.h"
 #include "World.h"
 #include "WorldSession.h"
+#include "WorldSessionMgr.h"
 
 using namespace Acore::ChatCommands;
 
@@ -222,47 +224,76 @@ public:
             return;
         }
 
-        CharacterAdmissionMgr::Ticket admission;
-        if (CharacterAdmissionMgr::Instance().IsActive())
+        std::string name = delInfo.name;
+        if (!normalizePlayerName(name) ||
+            ObjectMgr::CheckPlayerName(name, true, handler->GetSessionDbcLocale()) != CHAR_NAME_SUCCESS)
         {
-            admission = CharacterAdmissionMgr::Instance().BeginAccountChange(delInfo.accountId);
-            if (!admission || !CharacterAdmissionMgr::Instance().CanChange(delInfo.lowGuid))
-            {
-                handler->SendSysMessage("Character or account has an active admission.");
-                return;
-            }
+            handler->SendSysMessage("A valid character name is required for restoration.");
+            return;
         }
 
-        // check character count
-        uint32 charcount = AccountMgr::GetCharactersCount(delInfo.accountId);
-        if (charcount >= sWorld->getIntConfig(CONFIG_CHARACTERS_PER_REALM))
+        auto& changes = CharacterChangeMgr::Instance();
+        auto operation = changes.Begin(delInfo.accountId, delInfo.lowGuid, name);
+        if (!operation)
+        {
+            handler->SendSysMessage("Character, account or name is busy.");
+            return;
+        }
+
+        auto* statement = CharacterDatabase.GetPreparedStatement(CHAR_SEL_SUM_CHARS);
+        statement->SetData(0, delInfo.accountId);
+        PreparedQueryResult count = CharacterDatabase.Query(statement);
+        if (!count)
+        {
+            handler->SendSysMessage("Character count could not be verified.");
+            return;
+        }
+
+        if (count->Fetch()[0].Get<uint64>() >= sWorld->getIntConfig(CONFIG_CHARACTERS_PER_REALM))
         {
             handler->PSendSysMessage(LANG_CHARACTER_DELETED_SKIP_FULL, delInfo.name, delInfo.lowGuid, delInfo.accountId);
             return;
         }
 
-        if (sCharacterCache->GetCharacterGuidByName(delInfo.name))
+        statement = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHANGE_NAME_COUNT);
+        statement->SetData(0, name);
+        statement->SetData(1, delInfo.lowGuid);
+        PreparedQueryResult names = CharacterDatabase.Query(statement);
+        if (!names || names->Fetch()[0].Get<uint64>())
         {
             handler->PSendSysMessage(LANG_CHARACTER_DELETED_SKIP_NAME, delInfo.name, delInfo.lowGuid, delInfo.accountId);
             return;
         }
 
-        auto* stmt = CharacterDatabase.GetPreparedStatement(CHAR_UDP_RESTORE_DELETE_INFO);
-        stmt->SetData(0, delInfo.name);
-        stmt->SetData(1, delInfo.accountId);
-        stmt->SetData(2, delInfo.lowGuid);
-        CharacterDatabaseTransaction transaction = CharacterDatabase.BeginTransaction();
-        transaction->AddOrderingKey(ObjectGuid::Create<HighGuid::Player>(delInfo.lowGuid).GetRawValue());
-        transaction->KeepAlive(admission);
-        transaction->Append(stmt);
-        CharacterDatabase.CommitTransaction(transaction);
-
-        stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHARACTER_NAME_DATA);
-        stmt->SetData(0, delInfo.lowGuid);
-        if (PreparedQueryResult result = CharacterDatabase.Query(stmt))
+        statement = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHANGE_IDENTITY);
+        statement->SetData(0, delInfo.lowGuid);
+        PreparedQueryResult identity = CharacterDatabase.Query(statement);
+        if (!identity || identity->Fetch()[0].Get<uint32>() != 0 || !identity->Fetch()[9].Get<uint64>())
         {
-            sCharacterCache->AddCharacterCacheEntry(ObjectGuid(HighGuid::Player, delInfo.lowGuid), delInfo.accountId, delInfo.name, (*result)[2].Get<uint8>(), (*result)[0].Get<uint8>(), (*result)[1].Get<uint8>(), (*result)[3].Get<uint8>());
+            handler->SendSysMessage("Deleted character identity could not be verified.");
+            return;
         }
+
+        Field const* fields = identity->Fetch();
+        CharacterChangeSnapshot snapshot;
+        snapshot.Guid = delInfo.lowGuid;
+        snapshot.AccountId = delInfo.accountId;
+        snapshot.Name = name;
+        snapshot.Race = fields[2].Get<uint8>();
+        snapshot.Class = fields[3].Get<uint8>();
+        snapshot.Gender = fields[4].Get<uint8>();
+        snapshot.Level = fields[5].Get<uint8>();
+        snapshot.Witness = CharacterChangeWitness::Restored;
+
+        auto transaction = CharacterDatabase.BeginTransaction();
+        transaction->AddOrderingKey(ObjectGuid::Create<HighGuid::Player>(delInfo.lowGuid).GetRawValue());
+        statement = CharacterDatabase.GetPreparedStatement(CHAR_UDP_RESTORE_DELETE_INFO);
+        statement->SetData(0, name);
+        statement->SetData(1, delInfo.accountId);
+        statement->SetData(2, delInfo.lowGuid);
+        transaction->Append(statement);
+        if (!changes.CommitDirect(operation, transaction, std::move(snapshot), true).IsCommitted())
+            handler->SendSysMessage("Character restore was not acknowledged; no success was published.");
     }
 
     static void HandleCharacterLevel(Player* player, ObjectGuid playerGuid, uint32 oldLevel, uint32 newLevel, ChatHandler* handler)
@@ -393,40 +424,109 @@ public:
                 return false;
             }
 
-            CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHECK_NAME);
-            stmt->SetData(0, newName);
-            PreparedQueryResult result = CharacterDatabase.Query(stmt);
-            if (result)
+            ObjectGuid const guid = player->GetGUID();
+            CharacterCacheEntry const* cache = sCharacterCache->GetCharacterCacheByGuid(guid);
+            if (!cache)
+            {
+                handler->SendErrorMessage(LANG_PLAYER_NOT_FOUND);
+                return false;
+            }
+
+            if (sWorldSessionMgr->FindOfflineSessionForCharacterGUID(guid.GetCounter()))
+            {
+                handler->SendErrorMessage("Character has a retained session; finish its logout before renaming.");
+                return false;
+            }
+
+            if (connectedTarget && connectedTarget->GetSession()->GetSessionOrigin() == SessionOrigin::Headless)
+            {
+                handler->SendErrorMessage(
+                    "Managed characters must finish their managed logout before an explicit rename.");
+                return false;
+            }
+
+            auto& changes = CharacterChangeMgr::Instance();
+            auto operation = changes.Begin(cache->AccountId, guid.GetCounter(), newName);
+            if (!operation)
+            {
+                handler->SendErrorMessage("Character, account or name is busy.");
+                return false;
+            }
+
+            auto* statement = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHANGE_NAME_COUNT);
+            statement->SetData(0, newName);
+            statement->SetData(1, guid.GetCounter());
+            PreparedQueryResult names = CharacterDatabase.Query(statement);
+            if (!names || names->Fetch()[0].Get<uint64>())
             {
                 handler->SendErrorMessage(LANG_RENAME_PLAYER_ALREADY_EXISTS, newName);
                 return false;
             }
 
-            // Remove declined name from db
-            stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_DECLINED_NAME);
-            stmt->SetData(0, player->GetGUID().GetCounter());
-            CharacterDatabase.Execute(stmt);
+            CharacterChangeSnapshot snapshot;
+            snapshot.Guid = guid.GetCounter();
+            snapshot.AccountId = cache->AccountId;
+            snapshot.Name = newName;
+            snapshot.PreviousName = cache->Name;
+            snapshot.Gender = cache->Sex;
+            snapshot.Race = cache->Race;
+            snapshot.Class = cache->Class;
+            snapshot.Level = cache->Level;
+            snapshot.Witness = CharacterChangeWitness::ChangedName;
 
-            if (Player* target = player->GetConnectedPlayer())
+            auto transaction = CharacterDatabase.BeginTransaction();
+            transaction->AddOrderingKey(guid.GetRawValue());
+            statement = CharacterDatabase.GetPreparedStatement(CHAR_GUARD_CHANGE_IDENTITY);
+            statement->SetData(0, guid.GetCounter());
+            statement->SetData(1, snapshot.AccountId);
+            statement->SetData(2, snapshot.PreviousName);
+            transaction->AppendGuard(statement);
+
+            // Capture the final old-name save and append the rename in the same ordered atomic batch.
+            // No later logout save can restore the old name; no Player or session escapes this frame.
+            if (connectedTarget)
             {
-                target->SetName(newName);
+                WorldSession* session = connectedTarget->GetSession();
+                snapshot.Gender = connectedTarget->getGender();
+                snapshot.Race = connectedTarget->getRace();
+                snapshot.Class = connectedTarget->getClass();
+                snapshot.Level = connectedTarget->GetLevel();
+                if (!session->PrepareTrackedLogout(transaction, true))
+                {
+                    handler->SendErrorMessage("Character logout is already in progress.");
+                    return false;
+                }
 
-                ObjectAccessor::UpdatePlayerNameMapReference(player->GetName(), target);
-
-                if (WorldSession* session = target->GetSession())
-                    session->KickPlayer("HandleCharacterRenameCommand GM Command renaming character");
+                session->KickPlayer("Explicit GM character rename");
+                session->FinalizeTrackedLogout();
             }
-            else
-            {
-                stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_NAME_BY_GUID);
-                stmt->SetData(0, newName);
-                stmt->SetData(1, player->GetGUID().GetCounter());
-                CharacterDatabase.Execute(stmt);
-            }
 
-            sCharacterCache->UpdateCharacterData(player->GetGUID(), newName);
+            statement = CharacterDatabase.GetPreparedStatement(CHAR_DEL_DECLINED_NAME);
+            statement->SetData(0, guid.GetCounter());
+            transaction->Append(statement);
+            statement = CharacterDatabase.GetPreparedStatement(CHAR_UPD_NAME_BY_GUID);
+            statement->SetData(0, newName);
+            statement->SetData(1, guid.GetCounter());
+            transaction->Append(statement);
 
-            handler->PSendSysMessage(LANG_RENAME_PLAYER_WITH_NEW_NAME, player->GetName(), newName);
+            std::string const oldName = snapshot.PreviousName;
+            std::string const success =
+                Acore::StringFormat(handler->GetAcoreString(LANG_RENAME_PLAYER_WITH_NEW_NAME), oldName, newName);
+            auto reply = handler->DeferReply();
+            auto completion = changes.Commit(operation, transaction, std::move(snapshot), false);
+            completion.AfterComplete(
+                [reply, oldName, success, reserve = reserveName.value_or(false)](bool committed)
+                {
+                    if (committed && reserve)
+                        sObjectMgr->AddReservedPlayerName(oldName);
+
+                    reply->Complete(
+                        committed ? success
+                                  : "Character rename was not acknowledged; inspect the server log before retrying.",
+                        committed);
+                });
+            changes.TrackCompletion(std::move(completion));
+            return true;
         }
         else
         {
@@ -725,8 +825,13 @@ public:
         HandleCharacterDeletedListHelper(foundList, handler);
 
         // Call the appropriate function to delete them (current account for deleted characters is 0)
-        for (DeletedInfoList::const_iterator itr = foundList.begin(); itr != foundList.end(); ++itr)
-            Player::DeleteFromDB(itr->lowGuid, 0, false, true);
+        for (DeletedInfo const& info : foundList)
+            if (!Player::DeleteFromDBChecked(info.lowGuid, 0, false, true))
+            {
+                handler->SendErrorMessage(
+                    "Deleted-character erasure was not acknowledged; remaining entries were retained.");
+                return false;
+            }
 
         return true;
     }
@@ -765,23 +870,34 @@ public:
      */
     static bool HandleCharacterEraseCommand(ChatHandler* handler, PlayerIdentifier player)
     {
-        uint32 accountId;
+        ObjectGuid const guid = player.GetGUID();
+        std::string const characterName = player.GetName();
+        uint32 accountId = sCharacterCache->GetCharacterAccountIdByGuid(guid);
         if (Player* target = player.GetConnectedPlayer())
         {
-            accountId = target->GetSession()->GetAccountId();
-            target->GetSession()->KickPlayer("HandleCharacterEraseCommand GM Command deleting character");
-        }
-        else
-        {
-            accountId = sCharacterCache->GetCharacterAccountIdByGuid(player.GetGUID());
+            WorldSession* session = target->GetSession();
+            if (session->GetSessionOrigin() == SessionOrigin::Headless)
+            {
+                handler->SendErrorMessage("Managed characters must finish their managed logout before erasure.");
+                return false;
+            }
+
+            accountId = session->GetAccountId();
+            session->KickPlayer("Explicit GM character erasure");
+            // The checked delete follows this final save on the GUID's transaction lane.
+            session->LogoutPlayer(true);
         }
 
         std::string accountName;
         AccountMgr::GetName(accountId, accountName);
+        if (!Player::DeleteFromDBChecked(guid.GetCounter(), accountId, true, true))
+        {
+            handler->SendErrorMessage(
+                "Character erasure was not acknowledged; inspect the server log before retrying.");
+            return false;
+        }
 
-        Player::DeleteFromDB(player.GetGUID().GetCounter(), accountId, true, true);
-        handler->PSendSysMessage(LANG_CHARACTER_DELETED, player.GetName(), player.GetGUID().ToString(), accountName, accountId);
-
+        handler->PSendSysMessage(LANG_CHARACTER_DELETED, characterName, guid.ToString(), accountName, accountId);
         return true;
     }
 
@@ -849,21 +965,28 @@ public:
 
         switch (PlayerDumpReader().LoadDumpFromFile(fileName, account, name, characterGUID.value_or(0)))
         {
-        case DUMP_SUCCESS:
-            handler->PSendSysMessage(LANG_COMMAND_IMPORT_SUCCESS);
-            break;
-        case DUMP_FILE_OPEN_ERROR:
-            handler->SendErrorMessage(LANG_FILE_OPEN_FAIL, fileName);
-            return false;
-        case DUMP_FILE_BROKEN:
-            handler->SendErrorMessage(LANG_DUMP_BROKEN, fileName);
-            return false;
-        case DUMP_TOO_MANY_CHARS:
-            handler->SendErrorMessage(LANG_ACCOUNT_CHARACTER_LIST_FULL, account.GetName(), account.GetID());
-            return false;
-        default:
-            handler->SendErrorMessage(LANG_COMMAND_IMPORT_FAILED);
-            return false;
+            case DUMP_DATABASE_ERROR:
+                handler->SendErrorMessage(
+                    "Character import was not acknowledged; inspect the server log before retrying.");
+                return false;
+            case DUMP_BUSY:
+                handler->SendErrorMessage("Character, account or name is busy.");
+                return false;
+            case DUMP_SUCCESS:
+                handler->PSendSysMessage(LANG_COMMAND_IMPORT_SUCCESS);
+                break;
+            case DUMP_FILE_OPEN_ERROR:
+                handler->SendErrorMessage(LANG_FILE_OPEN_FAIL, fileName);
+                return false;
+            case DUMP_FILE_BROKEN:
+                handler->SendErrorMessage(LANG_DUMP_BROKEN, fileName);
+                return false;
+            case DUMP_TOO_MANY_CHARS:
+                handler->SendErrorMessage(LANG_ACCOUNT_CHARACTER_LIST_FULL, account.GetName(), account.GetID());
+                return false;
+            default:
+                handler->SendErrorMessage(LANG_COMMAND_IMPORT_FAILED);
+                return false;
         }
 
         return true;
@@ -891,16 +1014,23 @@ public:
 
         switch (PlayerDumpReader().LoadDumpFromString(dump, account, name, characterGUID.value_or(0)))
         {
-        case DUMP_SUCCESS:
-            break;
-        case DUMP_TOO_MANY_CHARS:
-            handler->SendErrorMessage(LANG_ACCOUNT_CHARACTER_LIST_FULL, account.GetName(), account.GetID());
-            return false;
-        case DUMP_FILE_OPEN_ERROR: // this error code should not happen
-        case DUMP_FILE_BROKEN: // this error code should not happen
-        default:
-            handler->SendErrorMessage(LANG_COMMAND_IMPORT_FAILED);
-            return false;
+            case DUMP_DATABASE_ERROR:
+                handler->SendErrorMessage(
+                    "Character import was not acknowledged; inspect the server log before retrying.");
+                return false;
+            case DUMP_BUSY:
+                handler->SendErrorMessage("Character, account or name is busy.");
+                return false;
+            case DUMP_SUCCESS:
+                break;
+            case DUMP_TOO_MANY_CHARS:
+                handler->SendErrorMessage(LANG_ACCOUNT_CHARACTER_LIST_FULL, account.GetName(), account.GetID());
+                return false;
+            case DUMP_FILE_OPEN_ERROR:  // this error code should not happen
+            case DUMP_FILE_BROKEN:      // this error code should not happen
+            default:
+                handler->SendErrorMessage(LANG_COMMAND_IMPORT_FAILED);
+                return false;
         }
 
         // Original TC Notes from Refactor vvv

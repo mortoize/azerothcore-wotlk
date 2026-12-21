@@ -37,6 +37,8 @@ public:
         return _callbacks.back();
     }
 
+    void Clear() { _callbacks.clear(); }
+
     void ProcessReadyCallbacks()
     {
         if (_callbacks.empty())
